@@ -395,6 +395,9 @@ async function bootstrap(): Promise<void> {
       currentSettings = updated;
       gameRenderer.setFov(updated.fov);
       audioEngine.setMasterVolume(updated.masterVolume);
+      audioEngine.setAmbienceVolume(updated.ambienceVolume);
+      audioEngine.setSfxVolume(updated.sfxVolume);
+      audioEngine.setVoiceVolume(updated.voiceVolume);
       captions.setEnabled(updated.closedCaptions);
       if (patch.qualityTier !== undefined) {
         qualityManager.setTier(updated.qualityTier, gameRenderer, gameRenderer.scene);
@@ -404,6 +407,9 @@ async function bootstrap(): Promise<void> {
     });
     if (patch.fov !== undefined) gameRenderer.setFov(patch.fov);
     if (patch.masterVolume !== undefined) audioEngine.setMasterVolume(patch.masterVolume);
+    if (patch.ambienceVolume !== undefined) audioEngine.setAmbienceVolume(patch.ambienceVolume);
+    if (patch.sfxVolume !== undefined) audioEngine.setSfxVolume(patch.sfxVolume);
+    if (patch.voiceVolume !== undefined) audioEngine.setVoiceVolume(patch.voiceVolume);
     if (patch.closedCaptions !== undefined) captions.setEnabled(patch.closedCaptions);
     if (patch.qualityTier !== undefined) {
       qualityManager.setTier(patch.qualityTier, gameRenderer, gameRenderer.scene);
@@ -411,21 +417,47 @@ async function bootstrap(): Promise<void> {
     currentSettings = { ...currentSettings, ...patch };
   };
 
+  const menaceTintEl = document.getElementById('qh-menace-tint');
+  const motionVignetteEl = document.getElementById('qh-motion-vignette');
+  const touchControlsEl = document.getElementById('qh-touch-controls');
+
   const setPaused = (nextPaused: boolean): void => {
     paused = nextPaused;
     loop.setPaused(nextPaused);
-    reticle.hidden = nextPaused || !shiftStarted || shiftManager.isFailed() || caught || catching;
+    const hidePlayHud = nextPaused || !shiftStarted || shiftManager.isFailed() || caught || catching;
+    reticle.hidden = hidePlayHud;
+    if (touchControlsEl) {
+      touchControlsEl.hidden = hidePlayHud;
+    }
     if (nextPaused) {
       keys.clear();
       parabolicScope.setActive(false);
       foley.stopRelayHum();
       calibratingRelayId = null;
+      if (motionVignetteEl) motionVignetteEl.style.opacity = '0';
+      if (menaceTintEl) menaceTintEl.style.opacity = '0';
       if (shiftStarted && !shiftManager.isFailed() && !caught && !catching) {
         pauseMenu.show();
       }
     } else {
       pauseMenu.hide();
     }
+  };
+
+  const unlockAudioWithSettings = (): void => {
+    void audioEngine.unlock(currentSettings.masterVolume, {
+      ambience: currentSettings.ambienceVolume,
+      sfx: currentSettings.sfxVolume,
+      voice: currentSettings.voiceVolume,
+    });
+  };
+
+  const checkpointHourToPhase = (hour: number): ShiftPhase => {
+    if (hour <= 0) return 'hour_00';
+    if (hour === 1) return 'hour_01';
+    if (hour === 2) return 'hour_02';
+    if (hour === 3) return 'hour_03';
+    return 'betrayal_return';
   };
 
   splash = new SafetySplash(appRoot, currentSettings, currentMeta, {
@@ -441,8 +473,19 @@ async function bootstrap(): Promise<void> {
       splash.hide();
       setPaused(false);
       requestLockSafe();
-      void audioEngine.unlock(currentSettings.masterVolume);
+      unlockAudioWithSettings();
       coldOpen.start();
+    },
+    onResumeCheckpoint: (checkpointHour) => {
+      shiftStarted = true;
+      shiftProgression.setIronman(false);
+      shiftManager.setIronman(false);
+      decoyChime.resetForShift();
+      splash.hide();
+      setPaused(false);
+      requestLockSafe();
+      unlockAudioWithSettings();
+      enterCorridor(checkpointHourToPhase(checkpointHour));
     },
   });
 
@@ -515,9 +558,75 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  const handleKeyDown = (event: KeyboardEvent): void => {
+  const triggerInteractPress = (): void => {
     if (documentOverlay.isOpen()) {
-      if (event.code === 'Escape' || event.code === 'KeyE') {
+      documentOverlay.close();
+      return;
+    }
+    if (activeZone === 'booth') {
+      if (doorUnlocked) {
+        booth.getDoorWorldPosition(tmpDoorPos);
+        const dist = Math.hypot(
+          player.position.x - tmpDoorPos.x,
+          player.position.z - tmpDoorPos.z,
+        );
+        if (dist <= 2.8) {
+          if (shiftProgression.getPhase() === 'betrayal_booth') {
+            foley.stopReelMotorWhirr();
+            booth.setTapeDeckActive(false);
+            enterCorridor('climax_4b');
+          } else {
+            enterCorridor('hour_00');
+          }
+        }
+      }
+    } else if (activeZone === 'corridor') {
+      if (shiftProgression.getPhase() === 'betrayal_return' && player.position.z >= 0.8) {
+        enterBetrayalBooth();
+        return;
+      }
+      const storyObj = corridor.findNearestStoryObject(player.position, 2.0);
+      if (storyObj) {
+        if (storyObj.id === 'eviction_notice' || storyObj.id === 'compliance_binder') {
+          keys.clear();
+          documentOverlay.open(storyObj.id);
+        } else if (storyObj.id === 'tape_log_1') {
+          foley.playTapeDeckClunk();
+          captions.showCaption(
+            '[TAPE LOG #1 — PRIOR DISPATCHER] "Buzzer 4B won\'t stop ringing. Building\'s supposed to be empty."',
+            5.0,
+          );
+        } else if (storyObj.id === 'tape_log_2') {
+          foley.playTapeDeckClunk();
+          captions.showCaption(
+            '[TAPE LOG #2] "Why are we tuning relays inside a kid\'s room? These aren\'t structural sensors."',
+            5.0,
+          );
+        }
+      }
+    } else if (activeZone === 'lobby') {
+      if (endingSequence.getPhase() === 'lobby') {
+        dawnLobby.getClipboardWorldPosition(tmpClipPos);
+        const dist = Math.hypot(
+          player.position.x - tmpClipPos.x,
+          player.position.z - tmpClipPos.z,
+        );
+        if (dist <= 2.5) {
+          endingSequence.triggerStamp();
+        }
+      }
+    }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (pauseMenu.isCapturingKeybind()) {
+      return;
+    }
+
+    const binds = currentSettings.keybinds;
+
+    if (documentOverlay.isOpen()) {
+      if (event.code === 'Escape' || event.code === binds.interact || event.code === 'KeyE') {
         documentOverlay.close();
       }
       return;
@@ -540,71 +649,20 @@ async function bootstrap(): Promise<void> {
 
     keys.add(event.code);
 
-    if (event.code === 'KeyF' && !event.repeat) {
+    if (event.code === binds.flashlight && !event.repeat) {
       flashlight.toggle(foley);
     }
 
-    if (event.code === 'KeyQ' && !event.repeat && activeZone === 'corridor') {
+    if (event.code === binds.decoy && !event.repeat && activeZone === 'corridor') {
       decoyChime.toss(gameRenderer.camera, corridor.emitters);
     }
 
-    if (activeZone === 'booth') {
-      if (shiftProgression.getPhase() === 'cold_open') {
-        coldOpen.handleKeyDown(event.code);
-      }
-      if (event.code === 'KeyE' && !event.repeat && doorUnlocked) {
-        booth.getDoorWorldPosition(tmpDoorPos);
-        const dist = Math.hypot(
-          player.position.x - tmpDoorPos.x,
-          player.position.z - tmpDoorPos.z,
-        );
-        if (dist <= 2.8) {
-          if (shiftProgression.getPhase() === 'betrayal_booth') {
-            foley.stopReelMotorWhirr();
-            booth.setTapeDeckActive(false);
-            enterCorridor('climax_4b');
-          } else {
-            enterCorridor('hour_00');
-          }
-        }
-      }
-    } else if (activeZone === 'corridor') {
-      if (event.code === 'KeyE' && !event.repeat) {
-        if (shiftProgression.getPhase() === 'betrayal_return' && player.position.z >= 0.8) {
-          enterBetrayalBooth();
-          return;
-        }
-        const storyObj = corridor.findNearestStoryObject(player.position, 2.0);
-        if (storyObj) {
-          if (storyObj.id === 'eviction_notice' || storyObj.id === 'compliance_binder') {
-            keys.clear();
-            documentOverlay.open(storyObj.id);
-          } else if (storyObj.id === 'tape_log_1') {
-            foley.playTapeDeckClunk();
-            captions.showCaption(
-              '[TAPE LOG #1 — PRIOR DISPATCHER] "Buzzer 4B won\'t stop ringing. Building\'s supposed to be empty."',
-              5.0,
-            );
-          } else if (storyObj.id === 'tape_log_2') {
-            foley.playTapeDeckClunk();
-            captions.showCaption(
-              '[TAPE LOG #2] "Why are we tuning relays inside a kid\'s room? These aren\'t structural sensors."',
-              5.0,
-            );
-          }
-        }
-      }
-    } else if (activeZone === 'lobby') {
-      if (event.code === 'KeyE' && !event.repeat && endingSequence.getPhase() === 'lobby') {
-        dawnLobby.getClipboardWorldPosition(tmpClipPos);
-        const dist = Math.hypot(
-          player.position.x - tmpClipPos.x,
-          player.position.z - tmpClipPos.z,
-        );
-        if (dist <= 2.5) {
-          endingSequence.triggerStamp();
-        }
-      }
+    if (activeZone === 'booth' && shiftProgression.getPhase() === 'cold_open') {
+      coldOpen.handleKeyDown(event.code);
+    }
+
+    if (event.code === binds.interact && !event.repeat) {
+      triggerInteractPress();
     }
   };
 
@@ -621,18 +679,162 @@ async function bootstrap(): Promise<void> {
     player.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, player.pitch));
   };
 
+  let mouseScopeHeld = false;
+  let touchScopeActive = false;
+  let touchCrouchActive = false;
+  let touchInteractHeld = false;
+  let touchMoveX = 0;
+  let touchMoveY = 0;
+
   const handleMouseDown = (event: MouseEvent): void => {
     if (!shiftStarted || paused || shiftManager.isFailed()) return;
     if (event.button === 2) {
+      mouseScopeHeld = true;
       parabolicScope.setActive(true);
     }
   };
 
   const handleMouseUp = (event: MouseEvent): void => {
     if (event.button === 2) {
-      parabolicScope.setActive(false);
+      mouseScopeHeld = false;
+      parabolicScope.setActive(touchScopeActive);
     }
   };
+
+  // Virtual touch controls setup (visible only on coarse-pointer devices during play)
+  const touchMovePad = document.getElementById('qh-touch-move');
+  const touchMoveNub = document.getElementById('qh-touch-move-nub');
+  const touchLookZone = document.getElementById('qh-touch-look');
+  const touchInteractBtn = document.getElementById('qh-touch-interact');
+  const touchFlashlightBtn = document.getElementById('qh-touch-flashlight');
+  const touchScopeBtn = document.getElementById('qh-touch-scope');
+  const touchCrouchBtn = document.getElementById('qh-touch-crouch');
+  const touchPauseBtn = document.getElementById('qh-touch-pause');
+
+  let moveTouchId: number | null = null;
+  let lookTouchId: number | null = null;
+  let lookLastX = 0;
+  let lookLastY = 0;
+
+  const updateTouchPad = (touch: Touch): void => {
+    if (!touchMovePad || !touchMoveNub) return;
+    const rect = touchMovePad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.38;
+    const dx = touch.clientX - cx;
+    const dy = touch.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(maxR, dist);
+    const angle = Math.atan2(dy, dx);
+    const nx = dist > 4 ? (Math.cos(angle) * clamped) / maxR : 0;
+    const ny = dist > 4 ? (Math.sin(angle) * clamped) / maxR : 0;
+    touchMoveX = nx;
+    touchMoveY = -ny;
+    touchMoveNub.style.transform = `translate(${nx * maxR}px, ${ny * maxR}px)`;
+  };
+
+  touchMovePad?.addEventListener('touchstart', (e) => {
+    if (moveTouchId !== null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    moveTouchId = t.identifier;
+    updateTouchPad(t);
+    e.preventDefault();
+  }, { passive: false });
+
+  touchMovePad?.addEventListener('touchmove', (e) => {
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      const t = e.changedTouches[i];
+      if (t && t.identifier === moveTouchId) {
+        updateTouchPad(t);
+        e.preventDefault();
+      }
+    }
+  }, { passive: false });
+
+  const resetTouchPad = (e: TouchEvent): void => {
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      if (e.changedTouches[i]?.identifier === moveTouchId) {
+        moveTouchId = null;
+        touchMoveX = 0;
+        touchMoveY = 0;
+        if (touchMoveNub) touchMoveNub.style.transform = 'translate(0px, 0px)';
+      }
+    }
+  };
+  touchMovePad?.addEventListener('touchend', resetTouchPad);
+  touchMovePad?.addEventListener('touchcancel', resetTouchPad);
+
+  touchLookZone?.addEventListener('touchstart', (e) => {
+    if (lookTouchId !== null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    lookTouchId = t.identifier;
+    lookLastX = t.clientX;
+    lookLastY = t.clientY;
+    e.preventDefault();
+  }, { passive: false });
+
+  touchLookZone?.addEventListener('touchmove', (e) => {
+    if (!shiftStarted || paused || shiftManager.isFailed()) return;
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      const t = e.changedTouches[i];
+      if (t && t.identifier === lookTouchId) {
+        const dx = t.clientX - lookLastX;
+        const dy = t.clientY - lookLastY;
+        lookLastX = t.clientX;
+        lookLastY = t.clientY;
+        player.yaw -= dx * 0.0042;
+        player.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, player.pitch - dy * 0.0036));
+        e.preventDefault();
+      }
+    }
+  }, { passive: false });
+
+  const resetTouchLook = (e: TouchEvent): void => {
+    for (let i = 0; i < e.changedTouches.length; i += 1) {
+      if (e.changedTouches[i]?.identifier === lookTouchId) {
+        lookTouchId = null;
+      }
+    }
+  };
+  touchLookZone?.addEventListener('touchend', resetTouchLook);
+  touchLookZone?.addEventListener('touchcancel', resetTouchLook);
+
+  touchInteractBtn?.addEventListener('pointerdown', () => {
+    touchInteractHeld = true;
+    triggerInteractPress();
+  });
+  touchInteractBtn?.addEventListener('pointerup', () => {
+    touchInteractHeld = false;
+  });
+  touchInteractBtn?.addEventListener('pointercancel', () => {
+    touchInteractHeld = false;
+  });
+
+  touchFlashlightBtn?.addEventListener('click', () => {
+    if (shiftStarted && !paused && !shiftManager.isFailed()) {
+      flashlight.toggle(foley);
+    }
+  });
+
+  touchScopeBtn?.addEventListener('click', () => {
+    touchScopeActive = !touchScopeActive;
+    touchScopeBtn.dataset.active = String(touchScopeActive);
+    parabolicScope.setActive(touchScopeActive || mouseScopeHeld);
+  });
+
+  touchCrouchBtn?.addEventListener('click', () => {
+    touchCrouchActive = !touchCrouchActive;
+    touchCrouchBtn.dataset.active = String(touchCrouchActive);
+  });
+
+  touchPauseBtn?.addEventListener('click', () => {
+    if (shiftStarted && !paused && !shiftManager.isFailed()) {
+      setPaused(true);
+    }
+  });
 
   const handleContextMenu = (event: MouseEvent): void => {
     event.preventDefault();
@@ -665,9 +867,81 @@ async function bootstrap(): Promise<void> {
   document.addEventListener('pointerlockchange', handlePointerLockChange);
   gameRenderer.renderer.domElement.addEventListener('click', handleCanvasClick);
 
+  let prevGpStart = false;
+  let prevGpA = false;
+  let prevGpX = false;
+  let prevGpRb = false;
+  let prevYaw = player.yaw;
+  let prevPitch = player.pitch;
+
+  const applyDeadzone = (v: number, dz = 0.15): number => {
+    if (Math.abs(v) < dz) return 0;
+    return (v - Math.sign(v) * dz) / (1 - dz);
+  };
+
   loop = new Loop(gameRenderer.renderer, (dt, elapsed, isPaused) => {
+    // Poll Gamepad API (even when paused so Start button can resume)
+    const pads = navigator.getGamepads?.();
+    const gp = pads ? Array.from(pads).find((p): p is Gamepad => Boolean(p && p.connected)) : undefined;
+    let gpMoveX = 0;
+    let gpMoveY = 0;
+    let gpInteractHeld = false;
+    let gpCrouchHeld = false;
+    let gpScopeHeld = false;
+
+    if (gp) {
+      const startPressed = Boolean(gp.buttons[9]?.pressed);
+      if (startPressed && !prevGpStart && shiftStarted && !shiftManager.isFailed()) {
+        setPaused(!paused);
+      }
+      prevGpStart = startPressed;
+
+      if (!isPaused && shiftStarted && !shiftManager.isFailed() && !caught && !catching) {
+        gpMoveX = applyDeadzone(gp.axes[0] ?? 0);
+        gpMoveY = -applyDeadzone(gp.axes[1] ?? 0);
+        const lookX = applyDeadzone(gp.axes[2] ?? 0);
+        const lookY = applyDeadzone(gp.axes[3] ?? 0);
+        if (lookX !== 0 || lookY !== 0) {
+          player.yaw -= lookX * 2.4 * dt;
+          player.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, player.pitch - lookY * 1.9 * dt));
+        }
+
+        const aPressed = Boolean(gp.buttons[0]?.pressed);
+        if (aPressed && !prevGpA) {
+          triggerInteractPress();
+        }
+        prevGpA = aPressed;
+        gpInteractHeld = aPressed;
+
+        gpCrouchHeld = Boolean(gp.buttons[1]?.pressed);
+
+        const xPressed = Boolean(gp.buttons[2]?.pressed);
+        if (xPressed && !prevGpX) {
+          flashlight.toggle(foley);
+        }
+        prevGpX = xPressed;
+
+        gpScopeHeld = Boolean(gp.buttons[4]?.pressed || gp.buttons[6]?.pressed);
+
+        const rbPressed = Boolean(gp.buttons[5]?.pressed || gp.buttons[7]?.pressed);
+        if (rbPressed && !prevGpRb && activeZone === 'corridor') {
+          decoyChime.toss(gameRenderer.camera, corridor.emitters);
+        }
+        prevGpRb = rbPressed;
+      }
+    } else {
+      prevGpStart = false;
+      prevGpA = false;
+      prevGpX = false;
+      prevGpRb = false;
+    }
+
     const activelyPlaying =
       shiftStarted && !isPaused && !shiftManager.isFailed() && !caught && !catching;
+
+    if (activelyPlaying) {
+      parabolicScope.setActive(mouseScopeHeld || gpScopeHeld || touchScopeActive);
+    }
 
     if (catching) {
       catchDragSec += dt;
@@ -681,6 +955,7 @@ async function bootstrap(): Promise<void> {
         catching = false;
         caught = true;
         reticle.hidden = true;
+        if (touchControlsEl) touchControlsEl.hidden = true;
         stalkerFailOverlay.hidden = false;
         stalkerFailOverlay.style.display = 'flex';
         if (document.pointerLockElement) {
@@ -709,7 +984,19 @@ async function bootstrap(): Promise<void> {
       player.update(dt, keys, collision, gameRenderer.camera, foley, {
         headBob: currentSettings.headBob,
         speedScale,
+        keybinds: currentSettings.keybinds,
+        analogMoveX: Math.max(-1, Math.min(1, gpMoveX + touchMoveX)),
+        analogMoveY: Math.max(-1, Math.min(1, gpMoveY + touchMoveY)),
+        analogCrouch: gpCrouchHeld || touchCrouchActive,
       });
+
+      const turning = Math.abs(player.yaw - prevYaw) + Math.abs(player.pitch - prevPitch) > 0.002;
+      prevYaw = player.yaw;
+      prevPitch = player.pitch;
+      if (motionVignetteEl) {
+        const showVignette = currentSettings.motionVignette && (player.isMoving() || turning);
+        motionVignetteEl.style.opacity = showVignette ? '1' : '0';
+      }
 
       const cranking = keys.has('KeyR');
       flashlight.update(dt, cranking, scopeActive, gameRenderer.camera, player.position, foley);
@@ -781,7 +1068,8 @@ async function bootstrap(): Promise<void> {
         // Corridor interactive Acoustic Relay calibration (Hold [E] 3.5s)
         const nearestRelay = corridor.findNearestDriftingRelay(player.position, 2.2);
         const nearestStory = corridor.findNearestStoryObject(player.position, 2.0);
-        const holdingE = keys.has('KeyE');
+        const holdingE =
+          keys.has(currentSettings.keybinds.interact) || gpInteractHeld || touchInteractHeld;
 
         if (nearestRelay && holdingE) {
           if (calibratingRelayId !== nearestRelay.id) {
@@ -909,10 +1197,16 @@ async function bootstrap(): Promise<void> {
         const menace = macroDirector.getMenace();
         telemetryStore.recordMenace(menace);
         audioEngine.updateMenaceAudio(menace, dt, false);
+        if (menaceTintEl) {
+          const tintAlpha = menace > 0.6 ? Math.min(1, (menace - 0.6) / 0.4) : 0;
+          menaceTintEl.style.opacity = tintAlpha.toFixed(2);
+        }
       }
     } else {
       parabolicHud.renderScope(false, [], elapsed);
       parabolicHud.updateCalibration(null, 0);
+      if (motionVignetteEl) motionVignetteEl.style.opacity = '0';
+      if (menaceTintEl) menaceTintEl.style.opacity = '0';
     }
 
     audioEngine.syncListener(gameRenderer.camera);

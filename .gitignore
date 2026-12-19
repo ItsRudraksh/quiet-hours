@@ -12,6 +12,8 @@ playwright/.cache/
 logs/
 *.log
 evidence/*.zip
+evidence/screenshots/
+tools/raw_assets/
 
 # Local agent runtime hooks & temporary tree dump
 .github/modernize/.runtime/

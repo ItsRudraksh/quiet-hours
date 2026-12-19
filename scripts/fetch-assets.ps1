@@ -31,11 +31,13 @@ Write-Log "=== QUIET HOURS CC0 Asset Pipeline Start ==="
 # Ensure directories exist
 $RawTexDir = Join-Path $RepoRoot 'tools\raw_assets\polyhaven'
 $RawModelDir = Join-Path $RepoRoot 'tools\raw_assets\models'
+$RawAudioDir = Join-Path $RepoRoot 'tools\raw_assets\audio'
 $OutTexDir = Join-Path $RepoRoot 'public\assets\textures'
 $OutModelDir = Join-Path $RepoRoot 'public\assets\models'
+$OutAudioDir = Join-Path $RepoRoot 'public\assets\audio'
 $CustomAudioDir = Join-Path $RepoRoot 'public\assets\audio\custom'
 
-New-Item -ItemType Directory -Force -Path $RawTexDir, $RawModelDir, $OutTexDir, $OutModelDir, $CustomAudioDir | Out-Null
+New-Item -ItemType Directory -Force -Path $RawTexDir, $RawModelDir, $RawAudioDir, $OutTexDir, $OutModelDir, $OutAudioDir, $CustomAudioDir | Out-Null
 
 # 1. Download 9 Verified CC0 1.0 Poly Haven 1K PBR Texture Maps
 $PolyHavenMaps = @(
@@ -115,7 +117,55 @@ foreach ($prop in $PropNames) {
     }
 }
 
-# 3. Normalize any user-supplied CC0 audio in public/assets/audio/custom/
+# 3. Download & Normalize 8 Verified BigSoundBank CC0 1.0 Audio Assets
+$BigSoundBankAudio = @(
+    @{ Id = 'rain_concrete';      Url = 'https://bigsoundbank.com/UPLOAD/ogg/1019.ogg'; Raw = '1019.ogg'; Out = 'rain_concrete.ogg';      Trim = '-t 12'; Mono = $false; TargetLUFS = -24; Notes = 'Looping exterior rain on concrete (12s stereo, -24 LUFS)' },
+    @{ Id = 'footsteps_concrete'; Url = 'https://bigsoundbank.com/UPLOAD/ogg/1318.ogg'; Raw = '1318.ogg'; Out = 'footsteps_concrete.ogg'; Trim = '-t 6';  Mono = $true;  TargetLUFS = -14; Notes = 'Concrete footsteps bank (6s mono, -14 LUFS)' },
+    @{ Id = 'door_creak_handle';  Url = 'https://bigsoundbank.com/UPLOAD/ogg/1159.ogg'; Raw = '1159.ogg'; Out = 'door_creak_handle.ogg';  Trim = '';      Mono = $true;  TargetLUFS = -14; Notes = 'Heavy door creak & handle groan (mono, -14 LUFS)' },
+    @{ Id = 'door_knock_glass';   Url = 'https://bigsoundbank.com/UPLOAD/ogg/0320.ogg'; Raw = '0320.ogg'; Out = 'door_knock_glass.ogg';   Trim = '';      Mono = $true;  TargetLUFS = -14; Notes = 'Muffled knock on booth glass (mono, -14 LUFS)' },
+    @{ Id = 'door_knock_metal';   Url = 'https://bigsoundbank.com/UPLOAD/ogg/0095.ogg'; Raw = '0095.ogg'; Out = 'door_knock_metal.ogg';   Trim = '-t 4';  Mono = $true;  TargetLUFS = -14; Notes = 'Hollow tap on jammed metal fire door (4s mono, -14 LUFS)' },
+    @{ Id = 'tape_deck_play';     Url = 'https://bigsoundbank.com/UPLOAD/ogg/0570.ogg'; Raw = '0570.ogg'; Out = 'tape_deck_play.ogg';     Trim = '-t 4';  Mono = $true;  TargetLUFS = -14; Notes = 'Cassette deck mechanical transport clunk (4s mono, -14 LUFS)' },
+    @{ Id = 'tape_rewind_voice';  Url = 'https://bigsoundbank.com/UPLOAD/ogg/2157.ogg'; Raw = '2157.ogg'; Out = 'tape_rewind_voice.ogg';  Trim = '';      Mono = $true;  TargetLUFS = -14; Notes = 'Distorted tape rewind / mimicry echo (mono, -14 LUFS)' },
+    @{ Id = 'stalker_breathing';  Url = 'https://bigsoundbank.com/UPLOAD/ogg/2195.ogg'; Raw = '2195.ogg'; Out = 'stalker_breathing.ogg';  Trim = '-t 10'; Mono = $true;  TargetLUFS = -16; Notes = 'Close-mic wet stalker breathing (10s mono, -16 LUFS)' }
+)
+
+foreach ($item in $BigSoundBankAudio) {
+    $rawPath = Join-Path $RawAudioDir $item.Raw
+    $outPath = Join-Path $OutAudioDir $item.Out
+
+    if (-not (Test-Path $rawPath) -or (Get-Item $rawPath).Length -eq 0) {
+        Write-Log "Downloading $($item.Raw) ($($item.Id)) from BigSoundBank (CC0 1.0)..."
+        Invoke-WebRequest -Uri $item.Url -OutFile $rawPath -UseBasicParsing
+    } else {
+        Write-Log "Skip download (already cached): $($item.Raw)"
+    }
+
+    if (-not (Test-Path $outPath) -or (Get-Item $outPath).Length -eq 0) {
+        Write-Log "Normalizing $($item.Raw) -> $($item.Out) (loudnorm I=$($item.TargetLUFS), opus 64k)..."
+        $ffArgs = @('-y', '-loglevel', 'error', '-i', $rawPath)
+        if ($item.Trim -ne '') {
+            $ffArgs += ($item.Trim -split ' ')
+        }
+        if ($item.Mono) {
+            $ffArgs += @('-ac', '1')
+        }
+        $ffArgs += @('-af', "loudnorm=I=$($item.TargetLUFS):TP=-1.5:LRA=11", '-c:a', 'libopus', '-b:a', '64k', $outPath)
+        & ffmpeg @ffArgs
+        if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed on $($item.Raw)" }
+    } else {
+        Write-Log "Skip audio conversion (already present): $($item.Out)"
+    }
+}
+
+# Verify total public/assets/audio/*.ogg payload <= 1.5 MB
+$audioBytes = (Get-ChildItem -Path $OutAudioDir -Filter '*.ogg' | Measure-Object -Property Length -Sum).Sum
+$audioMB = [math]::Round($audioBytes / 1MB, 3)
+Write-Log "Total OGG audio payload: $audioMB MB ($audioBytes bytes)"
+if ($audioBytes -gt 1.5MB) {
+    throw "Audio payload exceeded 1.5 MB budget ($audioBytes bytes)."
+}
+
+# 4. Normalize any user-supplied CC0 audio in public/assets/audio/custom/
 $CustomAudioFiles = @(Get-ChildItem -Path $CustomAudioDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.ogg', '.mp3' })
 foreach ($audio in $CustomAudioFiles) {
     $marker = "$($audio.FullName).normalized"
@@ -161,6 +211,18 @@ foreach ($f in $ModelRows) {
     $rel = "public/assets/models/$($f.Name)"
     $kb = [math]::Round($f.Length / 1KB, 1)
     [void]$sb.AppendLine("| ``$id`` | 3D Hero Prop | Blender 5.1.1 (tools/blender/generate_hero_props.py) | Original (Project) | Yes | ``$hash`` | $rel (gltf-transform meshopt, ${kb} KB) |")
+}
+
+foreach ($item in $BigSoundBankAudio) {
+    $outPath = Join-Path $OutAudioDir $item.Out
+    if (Test-Path $outPath) {
+        $f = Get-Item $outPath
+        $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $id = $item.Id
+        $rel = "public/assets/audio/$($item.Out)"
+        $kb = [math]::Round($f.Length / 1KB, 1)
+        [void]$sb.AppendLine("| ``$id`` | Audio (Foley/Ambience) | https://bigsoundbank.com/ | CC0 1.0 | Yes | ``$hash`` | $rel ($($item.Notes), ${kb} KB) |")
+    }
 }
 
 foreach ($f in $CustomAudioFiles) {

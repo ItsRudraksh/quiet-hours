@@ -53,7 +53,13 @@ test('QUIET HOURS Milestone 2 Alpha 5-hour shift & meta-persistence', async ({ p
 
   await page.goto('/');
 
-  // 1. Safety Splash -> Begin Shift
+  // 1. Safety Splash -> verify 4 volume sliders & motion vignette toggle -> Begin Shift
+  await expect(page.locator('#qh-splash-volume')).toBeVisible();
+  await expect(page.locator('#qh-splash-ambience')).toBeVisible();
+  await expect(page.locator('#qh-splash-sfx')).toBeVisible();
+  await expect(page.locator('#qh-splash-voice')).toBeVisible();
+  await expect(page.locator('#qh-splash-vignette')).toBeVisible();
+
   const beginBtn = page.locator('#qh-begin-btn');
   await expect(beginBtn).toBeVisible();
   await beginBtn.click();
@@ -217,4 +223,55 @@ test('QUIET HOURS Milestone 2 Alpha 5-hour shift & meta-persistence', async ({ p
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
   expect(failedRequests).toEqual([]);
+});
+
+test('QUIET HOURS v1.0.1 checkpoint resume & pause keybind settings', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#qh-begin-btn').click();
+  await page.waitForFunction(() => {
+    const dbg = (window as unknown as { __QUIET_HOURS_DEBUG__?: DebugApi }).__QUIET_HOURS_DEBUG__;
+    return dbg !== undefined && !dbg.paused();
+  });
+
+  // Jump to Hour 00:00 and calibrate RELAY 4B (x=-0.95, z=-12.6) to persist Hour 01:00 checkpoint
+  await page.evaluate(() => {
+    const dbg = (window as unknown as { __QUIET_HOURS_DEBUG__?: DebugApi }).__QUIET_HOURS_DEBUG__;
+    dbg?.jumpToPhase('hour_00');
+  });
+  await page.waitForFunction(() => {
+    const dbg = (window as unknown as { __QUIET_HOURS_DEBUG__?: DebugApi }).__QUIET_HOURS_DEBUG__;
+    return dbg?.activeZone() === 'corridor' && dbg?.shiftPhase() === 'hour_00';
+  });
+
+  await page.evaluate(() => {
+    const dbg = (window as unknown as { __QUIET_HOURS_DEBUG__?: DebugApi }).__QUIET_HOURS_DEBUG__;
+    dbg?.teleportPlayer(0.2, -12.6, Math.PI / 2);
+  });
+  await expect(page.getByText('HOLD [E] CALIBRATE RELAY 4B (3.5s)')).toBeVisible();
+  await page.keyboard.down('KeyE');
+  await page.waitForFunction(() => {
+    const dbg = (window as unknown as { __QUIET_HOURS_DEBUG__?: DebugApi }).__QUIET_HOURS_DEBUG__;
+    return dbg?.shiftPhase() === 'hour_01';
+  }, null, { timeout: 10_000 });
+  await page.keyboard.up('KeyE');
+
+  // Verify PauseMenu exposes all 4 volume sliders, motion vignette, and keybind rebind controls
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#qh-pause-ambience')).toBeVisible();
+  await expect(page.locator('#qh-pause-sfx')).toBeVisible();
+  await expect(page.locator('#qh-pause-voice')).toBeVisible();
+  await expect(page.locator('#qh-pause-vignette')).toBeVisible();
+  await expect(page.locator('#qh-reset-keybinds-btn')).toBeVisible();
+
+  // Reload and verify RESUME HOUR 01:00 restores directly into Floor 4 corridor
+  await page.reload();
+  const resumeBtn = page.locator('#qh-resume-checkpoint-btn');
+  await expect(resumeBtn).toBeVisible();
+  await expect(resumeBtn).toHaveText('RESUME HOUR 01:00');
+  await resumeBtn.click();
+
+  await page.waitForFunction(() => {
+    const dbg = (window as unknown as { __QUIET_HOURS_DEBUG__?: DebugApi }).__QUIET_HOURS_DEBUG__;
+    return dbg?.activeZone() === 'corridor' && dbg?.shiftPhase() === 'hour_01' && !dbg.paused();
+  });
 });

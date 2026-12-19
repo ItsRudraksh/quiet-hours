@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quiet-hours-v3';
+const CACHE_NAME = 'quiet-hours-v5';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -15,6 +15,14 @@ const PRECACHE_URLS = [
   './assets/models/tape_deck.glb',
   './assets/models/relay_box.glb',
   './assets/models/dynamo_flashlight.glb',
+  './assets/audio/rain_concrete.ogg',
+  './assets/audio/footsteps_concrete.ogg',
+  './assets/audio/door_creak_handle.ogg',
+  './assets/audio/door_knock_glass.ogg',
+  './assets/audio/door_knock_metal.ogg',
+  './assets/audio/tape_deck_play.ogg',
+  './assets/audio/tape_rewind_voice.ogg',
+  './assets/audio/stalker_breathing.ogg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -37,6 +45,27 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  const isHtmlRequest =
+    req.mode === 'navigate' ||
+    (req.headers.get('accept')?.includes('text/html') ?? false) ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('/');
+
+  if (isHtmlRequest) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200 && res.type === 'basic') {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html'))),
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(req).then((cached) => {

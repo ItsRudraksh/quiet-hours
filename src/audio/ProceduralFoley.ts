@@ -1,5 +1,6 @@
 import type { NoiseEventType } from '../core/EventBus';
 import type { AudioEngine } from './AudioEngine';
+import type { SampleKey } from './SampleBank';
 
 export class ProceduralFoley {
   private readonly audio: AudioEngine;
@@ -32,8 +33,58 @@ export class ProceduralFoley {
     return buffer;
   }
 
-  private resolveTarget(target?: AudioNode | null): AudioNode | null {
-    return target ?? this.audio.getMixBus();
+  private resolveTarget(
+    target?: AudioNode | null,
+    bus: 'sfx' | 'voice' | 'ambience' = 'sfx',
+  ): AudioNode | null {
+    if (target) return target;
+    if (bus === 'voice') return this.audio.getVoiceBus();
+    if (bus === 'ambience') return this.audio.getAmbienceBus();
+    return this.audio.getSfxBus();
+  }
+
+  private playSampleSlice(
+    key: SampleKey,
+    dest: AudioNode,
+    options?: {
+      offset?: number;
+      duration?: number;
+      gain?: number;
+      playbackRate?: number;
+      fadeIn?: number;
+      fadeOut?: number;
+    },
+  ): boolean {
+    const ctx = this.audio.getContext();
+    const buffer = this.audio.getSample(key);
+    if (!ctx || !buffer) return false;
+
+    const now = ctx.currentTime;
+    const rate = options?.playbackRate ?? 1.0;
+    const offset = Math.max(0, Math.min(Math.max(0, buffer.duration - 0.02), options?.offset ?? 0));
+    const maxPlayable = Math.max(0.02, (buffer.duration - offset) / rate);
+    const playDur = options?.duration ? Math.min(options.duration, maxPlayable) : maxPlayable;
+    const peakGain = options?.gain ?? 0.5;
+    const fadeIn = Math.min(options?.fadeIn ?? 0.008, playDur * 0.25);
+    const fadeOut = Math.min(options?.fadeOut ?? 0.06, playDur * 0.45);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + fadeIn);
+    if (playDur > fadeIn + fadeOut) {
+      gain.gain.setValueAtTime(peakGain, now + playDur - fadeOut);
+    }
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + playDur);
+
+    src.connect(gain);
+    gain.connect(dest);
+    src.start(now, offset);
+    src.stop(now + playDur + 0.02);
+    return true;
   }
 
   /** Mechanical tape-deck transport button clunk */
@@ -41,6 +92,17 @@ export class ProceduralFoley {
     const ctx = this.audio.getContext();
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
+
+    if (
+      this.playSampleSlice('tape_deck_play', dest, {
+        duration: 0.9,
+        gain: 0.45,
+        fadeIn: 0.004,
+        fadeOut: 0.12,
+      })
+    ) {
+      return;
+    }
 
     const now = ctx.currentTime;
 
@@ -141,8 +203,25 @@ export class ProceduralFoley {
   /** Close-mic wet breathing (filtered noise envelopes) */
   public playWetBreath(target?: AudioNode | null, durationSec = 2.6): void {
     const ctx = this.audio.getContext();
-    const dest = this.resolveTarget(target);
+    const dest = this.resolveTarget(target, 'voice');
     if (!ctx || !dest) return;
+
+    const breathBuf = this.audio.getSample('stalker_breathing');
+    if (breathBuf) {
+      const maxOffset = Math.max(0, breathBuf.duration - durationSec);
+      const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+      if (
+        this.playSampleSlice('stalker_breathing', dest, {
+          offset,
+          duration: durationSec,
+          gain: 0.42,
+          fadeIn: 0.16,
+          fadeOut: 0.25,
+        })
+      ) {
+        return;
+      }
+    }
 
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -185,8 +264,20 @@ export class ProceduralFoley {
   /** Eerie whispered formant mimicry cue ("...building empty.") */
   public playWhisperMimicry(target?: AudioNode | null): void {
     const ctx = this.audio.getContext();
-    const dest = this.resolveTarget(target);
+    const dest = this.resolveTarget(target, 'voice');
     if (!ctx || !dest) return;
+
+    if (
+      this.playSampleSlice('tape_rewind_voice', dest, {
+        duration: 1.85,
+        gain: 0.34,
+        playbackRate: 0.85,
+        fadeIn: 0.08,
+        fadeOut: 0.25,
+      })
+    ) {
+      return;
+    }
 
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -244,6 +335,18 @@ export class ProceduralFoley {
     const ctx = this.audio.getContext();
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
+
+    if (
+      this.playSampleSlice('door_creak_handle', dest, {
+        duration: durationSec,
+        gain: 0.32,
+        playbackRate: 0.88,
+        fadeIn: 0.08,
+        fadeOut: 0.22,
+      })
+    ) {
+      return;
+    }
 
     const now = ctx.currentTime;
 
@@ -320,6 +423,17 @@ export class ProceduralFoley {
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
 
+    if (
+      this.playSampleSlice('door_creak_handle', dest, {
+        duration: durationSec,
+        gain: 0.42,
+        fadeIn: 0.04,
+        fadeOut: 0.22,
+      })
+    ) {
+      return;
+    }
+
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
@@ -367,6 +481,27 @@ export class ProceduralFoley {
     const ctx = this.audio.getContext();
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
+
+    const footBuf = this.audio.getSample('footsteps_concrete');
+    if (footBuf) {
+      const sliceDur = 0.35;
+      const maxOffset = Math.max(0, footBuf.duration - sliceDur);
+      const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+      const playbackRate = 0.94 + Math.random() * 0.12; // ±6% jitter
+      const gain = mode === 'sprint' ? 0.52 : mode === 'walk' ? 0.28 : 0.12;
+      if (
+        this.playSampleSlice('footsteps_concrete', dest, {
+          offset,
+          duration: sliceDur,
+          gain,
+          playbackRate,
+          fadeIn: 0.005,
+          fadeOut: 0.07,
+        })
+      ) {
+        return;
+      }
+    }
 
     const now = ctx.currentTime;
     const vol = mode === 'sprint' ? 0.24 : mode === 'walk' ? 0.12 : 0.045;
@@ -537,7 +672,7 @@ export class ProceduralFoley {
   /** Audible gasp when breath-hold runs out */
   public playBreathGasp(target?: AudioNode | null): void {
     const ctx = this.audio.getContext();
-    const dest = this.resolveTarget(target);
+    const dest = this.resolveTarget(target, 'voice');
     if (!ctx || !dest) return;
 
     const now = ctx.currentTime;
@@ -569,6 +704,25 @@ export class ProceduralFoley {
     const ctx = this.audio.getContext();
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
+
+    const footBuf = this.audio.getSample('footsteps_concrete');
+    if (footBuf) {
+      const sliceDur = 0.45;
+      const maxOffset = Math.max(0, footBuf.duration - sliceDur);
+      const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+      if (
+        this.playSampleSlice('footsteps_concrete', dest, {
+          offset,
+          duration: sliceDur,
+          gain: 0.55,
+          playbackRate: 0.72 + Math.random() * 0.08,
+          fadeIn: 0.008,
+          fadeOut: 0.1,
+        })
+      ) {
+        return;
+      }
+    }
 
     const now = ctx.currentTime;
     const thump = ctx.createOscillator();
@@ -613,8 +767,32 @@ export class ProceduralFoley {
    */
   public playMimicryEcho(target: AudioNode | null, type: NoiseEventType): void {
     const ctx = this.audio.getContext();
-    const dest = this.resolveTarget(target);
+    const dest = this.resolveTarget(target, 'voice');
     if (!ctx || !dest) return;
+
+    const rewindBuf = this.audio.getSample('tape_rewind_voice');
+    if (rewindBuf) {
+      const sliceDur = 0.55;
+      const maxOffset = Math.max(0, rewindBuf.duration - sliceDur);
+      const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+      const rate =
+        type === 'crank' ? 1.15 :
+        type === 'gasp' ? 1.05 :
+        type === 'sprint' ? 0.92 :
+        type === 'door' ? 0.82 : 0.96;
+      if (
+        this.playSampleSlice('tape_rewind_voice', dest, {
+          offset,
+          duration: sliceDur,
+          gain: 0.36,
+          playbackRate: rate,
+          fadeIn: 0.02,
+          fadeOut: 0.14,
+        })
+      ) {
+        return;
+      }
+    }
 
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -717,11 +895,24 @@ export class ProceduralFoley {
     }
   }
 
-  /** Weak muffled rhythmic tapping behind a jammed fire door */
-  public playDoorTap(target?: AudioNode | null): void {
+  /** Weak muffled rhythmic tapping behind a jammed fire door or booth glass */
+  public playDoorTap(target?: AudioNode | null, surface: 'metal' | 'glass' = 'metal'): void {
     const ctx = this.audio.getContext();
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
+
+    const key: SampleKey = surface === 'glass' ? 'door_knock_glass' : 'door_knock_metal';
+    if (
+      this.playSampleSlice(key, dest, {
+        duration: 0.65,
+        gain: 0.42,
+        playbackRate: 0.96 + Math.random() * 0.08,
+        fadeIn: 0.004,
+        fadeOut: 0.12,
+      })
+    ) {
+      return;
+    }
 
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();

@@ -5,6 +5,7 @@ import type { QualityTier } from '../render/QualityManager';
 export interface SafetySplashCallbacks {
   onSettingsChange: (patch: Partial<PlayerSettings>) => void;
   onBeginShift: (options: { ironman: boolean }) => void;
+  onResumeCheckpoint?: (checkpointHour: number) => void;
 }
 
 export class SafetySplash {
@@ -12,14 +13,23 @@ export class SafetySplash {
   private readonly fovInput: HTMLInputElement;
   private readonly fovValue: HTMLSpanElement;
   private readonly headBobInput: HTMLInputElement;
+  private readonly motionVignetteInput: HTMLInputElement;
   private readonly volumeInput: HTMLInputElement;
   private readonly volumeValue: HTMLSpanElement;
+  private readonly ambienceInput: HTMLInputElement;
+  private readonly ambienceValue: HTMLSpanElement;
+  private readonly sfxInput: HTMLInputElement;
+  private readonly sfxValue: HTMLSpanElement;
+  private readonly voiceInput: HTMLInputElement;
+  private readonly voiceValue: HTMLSpanElement;
   private readonly captionsInput: HTMLInputElement;
   private readonly qualitySelect: HTMLSelectElement;
   private readonly ironmanRow: HTMLLabelElement;
   private readonly ironmanInput: HTMLInputElement;
   private readonly metaLogEl: HTMLDivElement;
   private readonly beginButton: HTMLButtonElement;
+  private readonly resumeButton: HTMLButtonElement;
+  private currentCheckpointHour: number | null = null;
 
   constructor(
     container: HTMLElement,
@@ -67,10 +77,42 @@ export class SafetySplash {
           </label>
 
           <label class="qh-control-row">
+            <span class="qh-control-label">MOTION VIGNETTE</span>
+            <span class="qh-control-right">
+              <input id="qh-splash-vignette" type="checkbox" ${initialSettings.motionVignette ? 'checked' : ''} />
+              <span class="qh-toggle-text">COMFORT</span>
+            </span>
+          </label>
+
+          <label class="qh-control-row">
             <span class="qh-control-label">MASTER VOLUME</span>
             <span class="qh-control-right">
               <input id="qh-splash-volume" type="range" min="0" max="100" step="1" value="${Math.round(initialSettings.masterVolume * 100)}" />
               <span id="qh-splash-volume-val" class="qh-control-val">${Math.round(initialSettings.masterVolume * 100)}%</span>
+            </span>
+          </label>
+
+          <label class="qh-control-row">
+            <span class="qh-control-label">AMBIENCE VOLUME</span>
+            <span class="qh-control-right">
+              <input id="qh-splash-ambience" type="range" min="0" max="100" step="1" value="${Math.round(initialSettings.ambienceVolume * 100)}" />
+              <span id="qh-splash-ambience-val" class="qh-control-val">${Math.round(initialSettings.ambienceVolume * 100)}%</span>
+            </span>
+          </label>
+
+          <label class="qh-control-row">
+            <span class="qh-control-label">SFX VOLUME</span>
+            <span class="qh-control-right">
+              <input id="qh-splash-sfx" type="range" min="0" max="100" step="1" value="${Math.round(initialSettings.sfxVolume * 100)}" />
+              <span id="qh-splash-sfx-val" class="qh-control-val">${Math.round(initialSettings.sfxVolume * 100)}%</span>
+            </span>
+          </label>
+
+          <label class="qh-control-row">
+            <span class="qh-control-label">VOICE VOLUME</span>
+            <span class="qh-control-right">
+              <input id="qh-splash-voice" type="range" min="0" max="100" step="1" value="${Math.round(initialSettings.voiceVolume * 100)}" />
+              <span id="qh-splash-voice-val" class="qh-control-val">${Math.round(initialSettings.voiceVolume * 100)}%</span>
             </span>
           </label>
 
@@ -102,7 +144,10 @@ export class SafetySplash {
           </label>
         </div>
 
-        <button id="qh-begin-btn" class="qh-btn-primary" type="button">BEGIN SHIFT &mdash; 23:45</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="qh-begin-btn" class="qh-btn-primary" type="button" style="flex:1 1 220px;">BEGIN SHIFT &mdash; 23:45</button>
+          <button id="qh-resume-checkpoint-btn" class="qh-btn-secondary" type="button" hidden style="flex:1 1 180px;padding:14px 16px;border:1px solid rgba(143,209,158,0.55);background:rgba(20,38,26,0.55);color:#d8f5df;font-family:ui-monospace,'Cascadia Mono',Consolas,monospace;font-size:13px;font-weight:600;letter-spacing:0.14em;cursor:pointer;">RESUME HOUR 00:00</button>
+        </div>
         <div class="qh-hint">WASD to move &middot; Mouse to look &middot; Q decoy chime &middot; ESC to pause &middot; F3 telemetry HUD</div>
         <div id="qh-splash-meta-log" style="margin-top: 10px; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; color: rgba(255, 159, 51, 0.72); text-align: right;" ${initialMeta.ending_witnessed ? '' : 'hidden'}></div>
       </div>
@@ -111,14 +156,22 @@ export class SafetySplash {
     this.fovInput = this.root.querySelector('#qh-splash-fov') as HTMLInputElement;
     this.fovValue = this.root.querySelector('#qh-splash-fov-val') as HTMLSpanElement;
     this.headBobInput = this.root.querySelector('#qh-splash-headbob') as HTMLInputElement;
+    this.motionVignetteInput = this.root.querySelector('#qh-splash-vignette') as HTMLInputElement;
     this.volumeInput = this.root.querySelector('#qh-splash-volume') as HTMLInputElement;
     this.volumeValue = this.root.querySelector('#qh-splash-volume-val') as HTMLSpanElement;
+    this.ambienceInput = this.root.querySelector('#qh-splash-ambience') as HTMLInputElement;
+    this.ambienceValue = this.root.querySelector('#qh-splash-ambience-val') as HTMLSpanElement;
+    this.sfxInput = this.root.querySelector('#qh-splash-sfx') as HTMLInputElement;
+    this.sfxValue = this.root.querySelector('#qh-splash-sfx-val') as HTMLSpanElement;
+    this.voiceInput = this.root.querySelector('#qh-splash-voice') as HTMLInputElement;
+    this.voiceValue = this.root.querySelector('#qh-splash-voice-val') as HTMLSpanElement;
     this.captionsInput = this.root.querySelector('#qh-splash-captions') as HTMLInputElement;
     this.qualitySelect = this.root.querySelector('#qh-splash-quality') as HTMLSelectElement;
     this.ironmanRow = this.root.querySelector('#qh-splash-ironman-row') as HTMLLabelElement;
     this.ironmanInput = this.root.querySelector('#qh-splash-ironman') as HTMLInputElement;
     this.metaLogEl = this.root.querySelector('#qh-splash-meta-log') as HTMLDivElement;
     this.beginButton = this.root.querySelector('#qh-begin-btn') as HTMLButtonElement;
+    this.resumeButton = this.root.querySelector('#qh-resume-checkpoint-btn') as HTMLButtonElement;
 
     this.syncMeta(initialMeta);
 
@@ -132,10 +185,32 @@ export class SafetySplash {
       callbacks.onSettingsChange({ headBob: this.headBobInput.checked });
     });
 
+    this.motionVignetteInput.addEventListener('change', () => {
+      callbacks.onSettingsChange({ motionVignette: this.motionVignetteInput.checked });
+    });
+
     this.volumeInput.addEventListener('input', () => {
       const pct = Number(this.volumeInput.value);
       this.volumeValue.textContent = `${pct}%`;
       callbacks.onSettingsChange({ masterVolume: pct / 100 });
+    });
+
+    this.ambienceInput.addEventListener('input', () => {
+      const pct = Number(this.ambienceInput.value);
+      this.ambienceValue.textContent = `${pct}%`;
+      callbacks.onSettingsChange({ ambienceVolume: pct / 100 });
+    });
+
+    this.sfxInput.addEventListener('input', () => {
+      const pct = Number(this.sfxInput.value);
+      this.sfxValue.textContent = `${pct}%`;
+      callbacks.onSettingsChange({ sfxVolume: pct / 100 });
+    });
+
+    this.voiceInput.addEventListener('input', () => {
+      const pct = Number(this.voiceInput.value);
+      this.voiceValue.textContent = `${pct}%`;
+      callbacks.onSettingsChange({ voiceVolume: pct / 100 });
     });
 
     this.captionsInput.addEventListener('change', () => {
@@ -146,6 +221,10 @@ export class SafetySplash {
       callbacks.onSettingsChange({ qualityTier: this.qualitySelect.value as QualityTier });
     });
 
+    this.ironmanInput.addEventListener('change', () => {
+      this.updateResumeVisibility();
+    });
+
     this.beginButton.addEventListener('click', () => {
       const ironman = initialMeta.ending_witnessed || !this.ironmanRow.hidden
         ? this.ironmanInput.checked
@@ -153,7 +232,26 @@ export class SafetySplash {
       callbacks.onBeginShift({ ironman });
     });
 
+    this.resumeButton.addEventListener('click', () => {
+      if (this.currentCheckpointHour !== null && !this.ironmanInput.checked) {
+        callbacks.onResumeCheckpoint?.(this.currentCheckpointHour);
+      }
+    });
+
     container.appendChild(this.root);
+  }
+
+  private updateResumeVisibility(): void {
+    const canResume =
+      this.currentCheckpointHour !== null &&
+      this.currentCheckpointHour >= 0 &&
+      this.currentCheckpointHour <= 4 &&
+      !this.ironmanInput.checked;
+    this.resumeButton.hidden = !canResume;
+    if (canResume && this.currentCheckpointHour !== null) {
+      const hh = String(this.currentCheckpointHour).padStart(2, '0');
+      this.resumeButton.textContent = `RESUME HOUR ${hh}:00`;
+    }
   }
 
   public syncMeta(meta: MetaState): void {
@@ -163,6 +261,8 @@ export class SafetySplash {
     if (!unlocked) {
       this.ironmanInput.checked = false;
     }
+    this.currentCheckpointHour = meta.checkpoint_hour;
+    this.updateResumeVisibility();
     this.metaLogEl.hidden = !unlocked;
     if (unlocked) {
       const ts = meta.last_shift_iso || 'UNKNOWN';
@@ -176,9 +276,19 @@ export class SafetySplash {
     this.fovInput.value = String(settings.fov);
     this.fovValue.textContent = `${settings.fov}°`;
     this.headBobInput.checked = settings.headBob;
+    this.motionVignetteInput.checked = settings.motionVignette;
     const pct = Math.round(settings.masterVolume * 100);
     this.volumeInput.value = String(pct);
     this.volumeValue.textContent = `${pct}%`;
+    const ambPct = Math.round(settings.ambienceVolume * 100);
+    this.ambienceInput.value = String(ambPct);
+    this.ambienceValue.textContent = `${ambPct}%`;
+    const sfxPct = Math.round(settings.sfxVolume * 100);
+    this.sfxInput.value = String(sfxPct);
+    this.sfxValue.textContent = `${sfxPct}%`;
+    const voicePct = Math.round(settings.voiceVolume * 100);
+    this.voiceInput.value = String(voicePct);
+    this.voiceValue.textContent = `${voicePct}%`;
     this.captionsInput.checked = settings.closedCaptions;
     this.qualitySelect.value = settings.qualityTier;
   }

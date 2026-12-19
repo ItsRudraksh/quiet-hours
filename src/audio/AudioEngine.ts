@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import * as THREE from 'three/webgpu';
 import dreadWorkletUrl from './dread-worklet.ts?worker&url';
+import { SampleBank, type SampleKey } from './SampleBank';
 
 export interface SpatialSource {
   readonly input: AudioNode;
@@ -14,13 +15,24 @@ export interface SpatialSource {
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
+  private ambienceBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
   private mixBus: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private convolver: ConvolverNode | null = null;
   private convolverReturn: GainNode | null = null;
   private dreadNode: AudioWorkletNode | null = null;
+  private readonly sampleBank = new SampleBank();
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainTargetGain = 0.24;
+  private rainMuted = false;
   private masterVolume = 0.7;
+  private ambienceVolume = 0.8;
+  private sfxVolume = 0.85;
+  private voiceVolume = 0.9;
   private unlocked = false;
   private workletLoading: Promise<void> | null = null;
   private pulsePhase = 0;
@@ -32,18 +44,43 @@ export class AudioEngine {
   private readonly tmpForward = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
 
-  public async unlock(initialVolume?: number): Promise<void> {
+  public async unlock(
+    initialVolume?: number,
+    busVolumes?: { ambience?: number; sfx?: number; voice?: number },
+  ): Promise<void> {
     if (initialVolume !== undefined) {
       this.masterVolume = Math.min(1, Math.max(0, initialVolume));
+    }
+    if (busVolumes?.ambience !== undefined) {
+      this.ambienceVolume = Math.min(1, Math.max(0, busVolumes.ambience));
+    }
+    if (busVolumes?.sfx !== undefined) {
+      this.sfxVolume = Math.min(1, Math.max(0, busVolumes.sfx));
+    }
+    if (busVolumes?.voice !== undefined) {
+      this.voiceVolume = Math.min(1, Math.max(0, busVolumes.voice));
     }
 
     if (!this.ctx) {
       const ctx = new AudioContext({ latencyHint: 'interactive' });
       this.ctx = ctx;
 
-      // Mandatory master bus chain: MixBus -> Brickwall Limiter (-1 dBFS) -> MasterGain -> destination
+      // Mandatory master bus chain:
+      // (ambienceBus | sfxBus | voiceBus) -> mixBus -> Brickwall Limiter (-1 dBFS) -> masterGain -> destination
       const mixBus = ctx.createGain();
       mixBus.gain.value = 1.0;
+
+      const ambienceBus = ctx.createGain();
+      ambienceBus.gain.value = this.ambienceVolume;
+      ambienceBus.connect(mixBus);
+
+      const sfxBus = ctx.createGain();
+      sfxBus.gain.value = this.sfxVolume;
+      sfxBus.connect(mixBus);
+
+      const voiceBus = ctx.createGain();
+      voiceBus.gain.value = this.voiceVolume;
+      voiceBus.connect(mixBus);
 
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -1.0;
@@ -67,6 +104,9 @@ export class AudioEngine {
       convolver.connect(convolverReturn);
       convolverReturn.connect(mixBus);
 
+      this.ambienceBus = ambienceBus;
+      this.sfxBus = sfxBus;
+      this.voiceBus = voiceBus;
       this.mixBus = mixBus;
       this.limiter = limiter;
       this.masterGain = masterGain;
@@ -80,6 +120,12 @@ export class AudioEngine {
 
     this.unlocked = true;
     await this.ensureDreadWorklet();
+    await this.sampleBank.preload(this.ctx);
+    this.ensureRainLoop();
+  }
+
+  public getSample(key: SampleKey): AudioBuffer | null {
+    return this.sampleBank.get(key);
   }
 
   public isReady(): boolean {
@@ -94,10 +140,43 @@ export class AudioEngine {
     return this.mixBus;
   }
 
+  public getAmbienceBus(): GainNode | null {
+    return this.ambienceBus ?? this.mixBus;
+  }
+
+  public getSfxBus(): GainNode | null {
+    return this.sfxBus ?? this.mixBus;
+  }
+
+  public getVoiceBus(): GainNode | null {
+    return this.voiceBus ?? this.mixBus;
+  }
+
   public setMasterVolume(volume: number): void {
     this.masterVolume = Math.min(1, Math.max(0, volume));
     if (this.ctx && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public setAmbienceVolume(volume: number): void {
+    this.ambienceVolume = Math.min(1, Math.max(0, volume));
+    if (this.ctx && this.ambienceBus) {
+      this.ambienceBus.gain.setTargetAtTime(this.ambienceVolume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public setSfxVolume(volume: number): void {
+    this.sfxVolume = Math.min(1, Math.max(0, volume));
+    if (this.ctx && this.sfxBus) {
+      this.sfxBus.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public setVoiceVolume(volume: number): void {
+    this.voiceVolume = Math.min(1, Math.max(0, volume));
+    if (this.ctx && this.voiceBus) {
+      this.voiceBus.gain.setTargetAtTime(this.voiceVolume, this.ctx.currentTime, 0.02);
     }
   }
 
@@ -110,6 +189,9 @@ export class AudioEngine {
     gainParam.cancelScheduledValues(now);
     gainParam.setValueAtTime(gainParam.value, now);
     gainParam.linearRampToValueAtTime(linear, now + Math.max(0.005, rampSeconds));
+
+    // Softly cut rain_concrete during Cold Open wrong-silence (<= -40 dB)
+    this.setRainMuted(db <= -40, db <= -40 ? rampSeconds : Math.max(0.25, rampSeconds));
   }
 
   /**
@@ -122,6 +204,7 @@ export class AudioEngine {
       this.setDreadGainDb(-96, 0.02);
       return;
     }
+    this.setRainMuted(false, 0.25);
 
     const clamped = Math.max(0, Math.min(1, menace));
     this.pulsePhase += dt * (0.45 + clamped * 0.9);
@@ -130,7 +213,7 @@ export class AudioEngine {
     this.setDreadGainDb(targetDb, 0.14);
 
     // Quiet heartbeat stem only when menace >= 0.45 (never continuous loud combat music)
-    if (clamped >= 0.45 && this.mixBus) {
+    if (clamped >= 0.45 && (this.ambienceBus || this.mixBus)) {
       const bpm = 52 + (clamped - 0.45) * 62;
       const interval = 60 / bpm;
       this.heartbeatAccum += dt;
@@ -145,9 +228,9 @@ export class AudioEngine {
   }
 
   private playQuietHeartbeat(level: number): void {
-    if (!this.ctx || !this.mixBus) return;
+    const dest = this.ambienceBus ?? this.mixBus;
+    if (!this.ctx || !dest) return;
     const ctx = this.ctx;
-    const dest = this.mixBus;
     const now = ctx.currentTime;
 
     const triggerLub = (offset: number, peak: number, f0: number): void => {
@@ -212,9 +295,16 @@ export class AudioEngine {
       occlusionCutoffHz?: number;
       reverbMix?: number;
       rolloffFactor?: number;
+      bus?: 'ambience' | 'sfx' | 'voice';
     },
   ): SpatialSource | null {
-    if (!this.ctx || !this.mixBus || !this.convolver) return null;
+    const dryDest =
+      options?.bus === 'ambience'
+        ? (this.ambienceBus ?? this.mixBus)
+        : options?.bus === 'voice'
+          ? (this.voiceBus ?? this.mixBus)
+          : (this.sfxBus ?? this.mixBus);
+    if (!this.ctx || !dryDest || !this.convolver) return null;
     const ctx = this.ctx;
 
     const occlusionFilter = ctx.createBiquadFilter();
@@ -240,11 +330,11 @@ export class AudioEngine {
     const wetGain = ctx.createGain();
     wetGain.gain.value = options?.reverbMix ?? 0.35;
 
-    // Input -> Wall Occlusion Low-Pass -> HRTF Panner -> (Dry + Concrete Convolver Wet) -> MixBus
+    // Input -> Wall Occlusion Low-Pass -> HRTF Panner -> (Dry + Concrete Convolver Wet) -> Bus -> MixBus
     occlusionFilter.connect(panner);
     panner.connect(dryGain);
     panner.connect(wetGain);
-    dryGain.connect(this.mixBus);
+    dryGain.connect(dryDest);
     wetGain.connect(this.convolver);
 
     return {
@@ -273,7 +363,8 @@ export class AudioEngine {
   }
 
   private async ensureDreadWorklet(): Promise<void> {
-    if (!this.ctx || !this.mixBus) return;
+    const dest = this.ambienceBus ?? this.mixBus;
+    if (!this.ctx || !dest) return;
     if (this.dreadNode) return;
     if (this.workletLoading) {
       await this.workletLoading;
@@ -281,7 +372,6 @@ export class AudioEngine {
     }
 
     const ctx = this.ctx;
-    const mixBus = this.mixBus;
 
     this.workletLoading = (async () => {
       try {
@@ -291,7 +381,7 @@ export class AudioEngine {
           numberOfOutputs: 1,
           outputChannelCount: [2],
         });
-        node.connect(mixBus);
+        node.connect(dest);
         this.dreadNode = node;
       } catch (err) {
         console.error('Failed to initialize dread-worklet AudioWorklet:', err);
@@ -335,10 +425,63 @@ export class AudioEngine {
     return buffer;
   }
 
+  private ensureRainLoop(): void {
+    const dest = this.ambienceBus ?? this.mixBus;
+    if (!this.ctx || !dest || this.rainSource) return;
+    const buffer = this.sampleBank.get('rain_concrete');
+    if (!buffer) return;
+
+    const now = this.ctx.currentTime;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    if (!this.rainMuted) {
+      gain.gain.linearRampToValueAtTime(this.rainTargetGain, now + 0.6);
+    }
+    gain.connect(dest);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(gain);
+    src.start(now);
+
+    this.rainGain = gain;
+    this.rainSource = src;
+  }
+
+  private setRainMuted(muted: boolean, rampSeconds: number): void {
+    if (this.rainMuted === muted) return;
+    this.rainMuted = muted;
+    if (!this.ctx || !this.rainGain) return;
+
+    const now = this.ctx.currentTime;
+    const g = this.rainGain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(Math.max(0.0001, g.value), now);
+    if (muted) {
+      g.exponentialRampToValueAtTime(0.0001, now + Math.max(0.02, rampSeconds));
+    } else {
+      g.linearRampToValueAtTime(this.rainTargetGain, now + Math.max(0.05, rampSeconds));
+    }
+  }
+
   public dispose(): void {
+    try {
+      this.rainSource?.stop();
+    } catch {
+      // Ignore if already stopped
+    }
+    this.rainSource?.disconnect();
+    this.rainGain?.disconnect();
+    this.rainSource = null;
+    this.rainGain = null;
+    this.sampleBank.dispose();
     this.dreadNode?.disconnect();
     this.convolver?.disconnect();
     this.convolverReturn?.disconnect();
+    this.ambienceBus?.disconnect();
+    this.sfxBus?.disconnect();
+    this.voiceBus?.disconnect();
     this.mixBus?.disconnect();
     this.limiter?.disconnect();
     this.masterGain?.disconnect();

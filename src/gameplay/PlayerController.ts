@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { ProceduralFoley } from '../audio/ProceduralFoley';
 import { gameEvents } from '../core/EventBus';
 import type { WorldCollision } from '../level/WorldCollision';
+import { DEFAULT_KEYBINDS, type Keybinds } from '../persistence/SettingsStore';
 
 export const STAND_EYE_HEIGHT = 1.62;
 export const CROUCH_EYE_HEIGHT = 1.04;
@@ -25,6 +26,7 @@ export class PlayerController {
   private isCrouching = false;
   private isSprinting = false;
   private isHoldingBreath = false;
+  private movingLastTick = false;
 
   private readonly forwardVec = new THREE.Vector3();
   private readonly rightVec = new THREE.Vector3();
@@ -55,6 +57,10 @@ export class PlayerController {
     return this.isHoldingBreath;
   }
 
+  public isMoving(): boolean {
+    return this.movingLastTick;
+  }
+
   public applyCameraTransform(camera: THREE.Camera, bobOffset = 0): void {
     camera.position.set(this.position.x, this.currentEyeHeight + bobOffset, this.position.z);
     camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
@@ -69,11 +75,20 @@ export class PlayerController {
     options: {
       headBob: boolean;
       speedScale: number;
+      keybinds?: Keybinds;
+      analogMoveX?: number;
+      analogMoveY?: number;
+      analogCrouch?: boolean;
     },
   ): void {
+    const binds = options.keybinds ?? DEFAULT_KEYBINDS;
+
     // Posture toggles (held)
     this.isCrouching =
-      keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight');
+      keys.has(binds.crouch) ||
+      keys.has('ControlLeft') ||
+      keys.has('ControlRight') ||
+      Boolean(options.analogCrouch);
 
     const wantsSprint =
       (keys.has('ShiftLeft') || keys.has('ShiftRight')) && !this.isCrouching;
@@ -108,15 +123,20 @@ export class PlayerController {
     this.currentEyeHeight += (targetEye - this.currentEyeHeight) * eyeLerp;
     this.position.y = this.currentEyeHeight;
 
-    // Movement input
-    let inputForward = 0;
-    let inputRight = 0;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) inputForward += 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) inputForward -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) inputRight += 1;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) inputRight -= 1;
+    // Movement input (keyboard + optional analog stick / touch pad)
+    let inputForward = options.analogMoveY ?? 0;
+    let inputRight = options.analogMoveX ?? 0;
+    if (keys.has(binds.forward) || keys.has('ArrowUp')) inputForward += 1;
+    if (keys.has(binds.backward) || keys.has('ArrowDown')) inputForward -= 1;
+    if (keys.has(binds.right) || keys.has('ArrowRight')) inputRight += 1;
+    if (keys.has(binds.left) || keys.has('ArrowLeft')) inputRight -= 1;
 
-    const moving = inputForward !== 0 || inputRight !== 0;
+    inputForward = Math.max(-1, Math.min(1, inputForward));
+    inputRight = Math.max(-1, Math.min(1, inputRight));
+
+    const inputMag = Math.hypot(inputForward, inputRight);
+    const moving = inputMag > 0.05;
+    this.movingLastTick = moving;
     this.isSprinting = moving && wantsSprint && options.speedScale >= 0.99;
 
     const baseSpeed = this.isCrouching
@@ -124,7 +144,8 @@ export class PlayerController {
       : this.isSprinting
         ? SPRINT_SPEED
         : WALK_SPEED;
-    const effectiveSpeed = baseSpeed * options.speedScale;
+    const analogScale = Math.min(1, inputMag);
+    const effectiveSpeed = baseSpeed * options.speedScale * analogScale;
 
     let bobOffset = 0;
 
