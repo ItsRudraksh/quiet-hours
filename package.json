@@ -1,0 +1,21 @@
+{
+  "name": "quiet-hours",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "latest"
+  },
+  "devDependencies": {
+    "@playwright/test": "latest",
+    "@types/three": "latest",
+    "typescript": "latest",
+    "vite": "latest"
+  }
+}

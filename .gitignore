@@ -1,0 +1,22 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Test & Playwright artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Local logs & evidence archives
+logs/
+*.log
+evidence/*.zip
+
+# Local agent runtime hooks & temporary tree dump
+.github/modernize/.runtime/
+tree.txt
+
+# OS / Editor
+.DS_Store
+Thumbs.db
