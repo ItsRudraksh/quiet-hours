@@ -1,18 +1,22 @@
-import type { FloorFourCorridor } from '../level/FloorFourCorridor';
+import type { FloorFourCorridor, RelayId } from '../level/FloorFourCorridor';
+import type { ShiftPhase } from '../narrative/ShiftProgression';
 
 const BREAKER_COUNTDOWN_SEC = 90.0; // 01:30
-const RELAY_4A_DRIFT_DELAY_SEC = 20.0; // 20s after RELAY 4B calibrated
+const NEXT_HOUR_DRIFT_DELAY_SEC = 5.0;
 
 export class ShiftManager {
   private readonly corridor: FloorFourCorridor;
   private readonly failOverlay: HTMLDivElement;
+  private readonly failTitleEl: HTMLDivElement;
+  private readonly retryBtn: HTMLButtonElement;
   private readonly onRetry: () => void;
 
   private active = false;
   private failed = false;
+  private ironman = false;
   private countdownSec: number | null = null;
-  private relay4BComplete = false;
-  private relay4ADelaySec = -1;
+  private pendingNextRelay: RelayId | null = null;
+  private nextRelayDelaySec = -1;
 
   constructor(container: HTMLElement, corridor: FloorFourCorridor, onRetry: () => void) {
     this.corridor = corridor;
@@ -38,6 +42,7 @@ export class ShiftManager {
     ].join(';');
 
     const title = document.createElement('div');
+    this.failTitleEl = title;
     title.textContent = 'SHIFT TERMINATED — MAGNETIC LOCK FAILURE';
     title.style.cssText = 'font-size: 20px; font-weight: 700; letter-spacing: 0.14em; color: #ff6b61;';
 
@@ -46,6 +51,7 @@ export class ShiftManager {
     sub.style.cssText = 'font-size: 13px; letter-spacing: 0.08em; color: rgba(255, 208, 204, 0.8);';
 
     const retryBtn = document.createElement('button');
+    this.retryBtn = retryBtn;
     retryBtn.type = 'button';
     retryBtn.textContent = '[RETRY]';
     retryBtn.style.cssText = [
@@ -67,17 +73,58 @@ export class ShiftManager {
     container.appendChild(this.failOverlay);
   }
 
-  public startCorridorShift(): void {
+  public isIronman(): boolean {
+    return this.ironman;
+  }
+
+  public setIronman(ironman: boolean): void {
+    this.ironman = ironman;
+    this.failTitleEl.textContent = ironman
+      ? 'IRONMAN SHIFT TERMINATED — RESETTING TO 23:45'
+      : 'SHIFT TERMINATED — MAGNETIC LOCK FAILURE';
+    this.retryBtn.textContent = ironman ? '[RESTART 23:45]' : '[RETRY]';
+  }
+
+  public startCorridorShift(phase: ShiftPhase = 'hour_00'): void {
     this.active = true;
     this.failed = false;
-    this.relay4BComplete = false;
-    this.relay4ADelaySec = -1;
-    this.countdownSec = BREAKER_COUNTDOWN_SEC;
+    this.pendingNextRelay = null;
+    this.nextRelayDelaySec = -1;
     this.failOverlay.hidden = true;
     this.failOverlay.style.display = 'none';
     this.corridor.setEmergencyRed(false);
-    this.corridor.setRelayState('RELAY 4B', 'drifting');
-    this.corridor.setRelayState('RELAY 4A', 'nominal');
+
+    const allRelays: RelayId[] = ['RELAY 4A', 'RELAY 4B', 'RELAY 4C', 'RELAY 4D', 'RELAY 4B-CORE'];
+    for (const r of allRelays) {
+      this.corridor.setRelayState(r, 'nominal');
+    }
+
+    const activeRelay: RelayId | null =
+      phase === 'hour_00'
+        ? 'RELAY 4B'
+        : phase === 'hour_01'
+          ? 'RELAY 4A'
+          : phase === 'hour_02'
+            ? 'RELAY 4C'
+            : phase === 'hour_03'
+              ? 'RELAY 4D'
+              : phase === 'climax_4b'
+                ? 'RELAY 4B-CORE'
+                : null;
+
+    if (activeRelay) {
+      this.corridor.setRelayState(activeRelay, 'drifting');
+      this.countdownSec = BREAKER_COUNTDOWN_SEC;
+    } else {
+      this.countdownSec = null;
+    }
+  }
+
+  public stopShift(): void {
+    this.active = false;
+    this.countdownSec = null;
+    this.pendingNextRelay = null;
+    this.nextRelayDelaySec = -1;
   }
 
   public isActive(): boolean {
@@ -92,23 +139,33 @@ export class ShiftManager {
     return this.countdownSec;
   }
 
-  public onRelayCalibrated(relayId: 'RELAY 4A' | 'RELAY 4B'): void {
+  public onRelayCalibrated(relayId: RelayId): void {
     this.countdownSec = null;
-    if (relayId === 'RELAY 4B' && !this.relay4BComplete) {
-      this.relay4BComplete = true;
-      this.relay4ADelaySec = RELAY_4A_DRIFT_DELAY_SEC;
+    if (relayId === 'RELAY 4B') {
+      this.pendingNextRelay = 'RELAY 4A';
+      this.nextRelayDelaySec = NEXT_HOUR_DRIFT_DELAY_SEC;
+    } else if (relayId === 'RELAY 4A') {
+      this.pendingNextRelay = 'RELAY 4C';
+      this.nextRelayDelaySec = NEXT_HOUR_DRIFT_DELAY_SEC;
+    } else if (relayId === 'RELAY 4C') {
+      this.pendingNextRelay = 'RELAY 4D';
+      this.nextRelayDelaySec = NEXT_HOUR_DRIFT_DELAY_SEC;
+    } else {
+      this.pendingNextRelay = null;
+      this.nextRelayDelaySec = -1;
     }
   }
 
   public update(dt: number, paused: boolean): void {
     if (!this.active || paused || this.failed) return;
 
-    // Schedule RELAY 4A drift 20s after RELAY 4B calibration
-    if (this.relay4ADelaySec > 0) {
-      this.relay4ADelaySec -= dt;
-      if (this.relay4ADelaySec <= 0) {
-        this.relay4ADelaySec = -1;
-        this.corridor.setRelayState('RELAY 4A', 'drifting');
+    if (this.nextRelayDelaySec > 0 && this.pendingNextRelay) {
+      this.nextRelayDelaySec -= dt;
+      if (this.nextRelayDelaySec <= 0) {
+        const next = this.pendingNextRelay;
+        this.pendingNextRelay = null;
+        this.nextRelayDelaySec = -1;
+        this.corridor.setRelayState(next, 'drifting');
         this.countdownSec = BREAKER_COUNTDOWN_SEC;
       }
     }

@@ -37,6 +37,14 @@ export class WorldCollision {
     }
   }
 
+  public removeByTag(tag: string): void {
+    for (let i = this.boxes.length - 1; i >= 0; i -= 1) {
+      if (this.boxes[i].tag === tag) {
+        this.boxes.splice(i, 1);
+      }
+    }
+  }
+
   public getBoxes(): readonly BoxCollider[] {
     return this.boxes;
   }

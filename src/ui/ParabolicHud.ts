@@ -121,12 +121,18 @@ export class ParabolicHud {
     this.batteryEl.hidden = !visible;
   }
 
-  public updateStatus(battery: number, flashlightOn: boolean, crouching: boolean, breathSec: number): void {
+  public updateStatus(
+    battery: number,
+    flashlightOn: boolean,
+    crouching: boolean,
+    breathSec: number,
+    decoyCharges = 3,
+  ): void {
     const pct = Math.round(battery);
     const beam = flashlightOn ? 'ON' : 'OFF';
     const post = crouching ? 'CROUCH' : 'STAND';
     this.batteryEl.textContent =
-      `DYNAMO ${pct}% [F:${beam} R:CRANK] | ${post} | BREATH ${breathSec.toFixed(1)}s | [RMB] SCOPE`;
+      `DYNAMO ${pct}% [F:${beam} R:CRANK] | CHIMES ${decoyCharges} [Q] | ${post} | BREATH ${breathSec.toFixed(1)}s | [RMB] SCOPE`;
   }
 
   public updateTimer(seconds: number | null): void {

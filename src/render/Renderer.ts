@@ -15,6 +15,7 @@ export class GameRenderer {
   public backend: ActiveBackend = 'WebGL2';
 
   private readonly container: HTMLElement;
+  private resolutionScale = 1.0;
   private readonly cachedStats: RenderStats = {
     backend: 'WebGL2',
     drawCalls: 0,
@@ -82,6 +83,19 @@ export class GameRenderer {
       this.camera.fov = clamped;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  public setResolutionScale(scale: number): void {
+    this.resolutionScale = Math.min(1.0, Math.max(0.5, scale));
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.renderer.setPixelRatio(baseDpr * this.resolutionScale);
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+  }
+
+  public setShadowsEnabled(enabled: boolean): void {
+    this.renderer.shadowMap.enabled = enabled;
   }
 
   public render(): void {

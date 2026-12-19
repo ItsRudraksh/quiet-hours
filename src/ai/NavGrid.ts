@@ -7,7 +7,7 @@ export interface GridPoint {
 
 const CELL_SIZE = 0.5;
 const MIN_X = -6.5;
-const MAX_X = 13.5;
+const MAX_X = 18.5;
 const MIN_Z = -17.5;
 const MAX_Z = 3.5;
 const AGENT_PAD = 0.22;
@@ -44,6 +44,10 @@ export class NavGrid {
     this.inOpen = new Uint8Array(total);
     this.heap = new Int32Array(total);
 
+    this.buildFromCollision(collision.getBoxes(), seedWorld);
+  }
+
+  public rebuild(collision: WorldCollision, seedWorld: GridPoint = { x: 0, z: 1.6 }): void {
     this.buildFromCollision(collision.getBoxes(), seedWorld);
   }
 

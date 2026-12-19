@@ -1,15 +1,30 @@
 import * as THREE from 'three/webgpu';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import { gameEvents, type RelayState } from '../core/EventBus';
+import type { LoadedAssets } from '../render/AssetLoader';
 import { createProceduralTextureSet, type ProceduralTextureSet } from '../render/ProceduralTextures';
 import { WorldCollision } from './WorldCollision';
 
+export type RelayId = 'RELAY 4A' | 'RELAY 4B' | 'RELAY 4C' | 'RELAY 4D' | 'RELAY 4B-CORE';
+
 export interface AcousticRelay {
-  readonly id: 'RELAY 4A' | 'RELAY 4B';
+  readonly id: RelayId;
   readonly position: THREE.Vector3;
   readonly ledMat: THREE.MeshStandardMaterial;
   state: RelayState;
   calibrationProgress: number; // 0..1 over 3.5s
+}
+
+export type StoryObjectId =
+  | 'eviction_notice'
+  | 'tape_log_1'
+  | 'tape_log_2'
+  | 'compliance_binder';
+
+export interface StoryObject {
+  readonly id: StoryObjectId;
+  readonly prompt: string;
+  readonly position: THREE.Vector3;
 }
 
 export interface AcousticEmitter {
@@ -40,7 +55,10 @@ export class FloorFourCorridor {
   public readonly spawnYaw = 0; // looking along -Z down the corridor
   public readonly relays: AcousticRelay[] = [];
   public readonly emitters: AcousticEmitter[] = [];
+  public readonly storyObjects: StoryObject[] = [];
 
+  private readonly door4BSealGroup = new THREE.Group();
+  private unit4BOpen = false;
   private readonly textures: ProceduralTextureSet;
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly sodiumLights: Array<{
@@ -53,14 +71,20 @@ export class FloorFourCorridor {
   private readonly ambientLight: THREE.HemisphereLight;
   private emergencyMode = false;
 
-  constructor() {
+  constructor(assets?: LoadedAssets) {
     this.group.name = 'floor_four_corridor';
     this.textures = createProceduralTextureSet();
 
+    const dirtyConcrete = assets?.textures.dirty_concrete;
+    const roughConcrete = assets?.textures.rough_concrete;
+    const rustyMetal = assets?.textures.rusty_metal_02;
+
     const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x6b7075,
-      map: this.textures.concrete.diffuse,
-      bumpMap: this.textures.concrete.bump,
+      color: dirtyConcrete ? 0x878d94 : 0x6b7075,
+      map: dirtyConcrete?.map ?? this.textures.concrete.diffuse,
+      normalMap: dirtyConcrete?.normalMap ?? null,
+      roughnessMap: dirtyConcrete?.roughnessMap ?? null,
+      bumpMap: dirtyConcrete ? null : this.textures.concrete.bump,
       bumpScale: 0.032,
       roughness: 0.92,
       metalness: 0.04,
@@ -74,9 +98,11 @@ export class FloorFourCorridor {
       metalness: 0.05,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x565856,
-      map: this.textures.linoleum.diffuse,
-      bumpMap: this.textures.linoleum.bump,
+      color: roughConcrete ? 0x6e7270 : 0x565856,
+      map: roughConcrete?.map ?? this.textures.linoleum.diffuse,
+      normalMap: roughConcrete?.normalMap ?? null,
+      roughnessMap: roughConcrete?.roughnessMap ?? null,
+      bumpMap: roughConcrete ? null : this.textures.linoleum.bump,
       bumpScale: 0.02,
       roughness: 0.82,
       metalness: 0.08,
@@ -87,9 +113,11 @@ export class FloorFourCorridor {
       metalness: 0.02,
     });
     const metalMat = new THREE.MeshStandardMaterial({
-      color: 0x43484f,
-      map: this.textures.rustedMetal.diffuse,
-      bumpMap: this.textures.rustedMetal.bump,
+      color: rustyMetal ? 0x6d7278 : 0x43484f,
+      map: rustyMetal?.map ?? this.textures.rustedMetal.diffuse,
+      normalMap: rustyMetal?.normalMap ?? null,
+      roughnessMap: rustyMetal?.roughnessMap ?? null,
+      bumpMap: rustyMetal ? null : this.textures.rustedMetal.bump,
       bumpScale: 0.025,
       roughness: 0.56,
       metalness: 0.62,
@@ -194,6 +222,20 @@ export class FloorFourCorridor {
     pushBox(floorGeos, 1.7, 0.12, 1.2, 7.4, -0.06, -16.55);
     pushBox(ceilGeos, 1.7, 0.12, 1.2, 7.4, H + 0.06, -16.55);
 
+    // Enterable Apartment 4B (East of Leg A): x in [1.2, 5.2], z in [-10.5, -6.5] + jammed recess [5.2, 6.4]
+    pushBox(floorGeos, 4.0, 0.12, 4.0, 3.2, -0.06, -8.5);
+    pushBox(ceilGeos, 4.0, 0.12, 4.0, 3.2, H + 0.06, -8.5);
+    pushBox(floorGeos, 1.2, 0.12, 2.2, 5.8, -0.06, -8.5);
+    pushBox(ceilGeos, 1.2, 0.12, 2.2, 5.8, H + 0.06, -8.5);
+
+    // Enterable Apartment 4C (South of Leg B, child's room): x in [3.4, 7.4], z in [-13.6, -11.2]
+    pushBox(floorGeos, 4.0, 0.12, 2.4, 5.4, -0.06, -12.4);
+    pushBox(ceilGeos, 4.0, 0.12, 2.4, 5.4, H + 0.06, -12.4);
+
+    // Enterable Apartment 4D (East of Leg B end wall): x in [13.2, 17.6], z in [-17.0, -12.6]
+    pushBox(floorGeos, 4.4, 0.12, 4.4, 15.4, -0.06, -14.8);
+    pushBox(ceilGeos, 4.4, 0.12, 4.4, 15.4, H + 0.06, -14.8);
+
     // ─── OUTER WALLS ───────────────────────────────────────────────────────────
     // Stairwell back wall (south)
     addWall(-1.2 - T, 1.2 + T, 3.0, 3.0 + T, H);
@@ -206,19 +248,57 @@ export class FloorFourCorridor {
     pushBox(wallGeos, T, H - 2.15, 1.2, -1.2 - T * 0.5, 2.15 + (H - 2.15) * 0.5, -6.5);
     pushBox(wallGeos, T, H - 2.15, 1.4, -1.2 - T * 0.5, 2.15 + (H - 2.15) * 0.5, -11.5);
 
-    // Leg A East wall (stops at Leg B junction z = -13.6)
-    addWall(1.2, 1.2 + T, -13.6, 3.0, H);
+    // Leg A East wall (with doorway opening for Apt 4B at z in [-9.0, -8.0], stops at Leg B junction z = -13.6)
+    addWall(1.2, 1.2 + T, -8.0, 3.0, H);
+    addWall(1.2, 1.2 + T, -13.6, -9.0, H);
+    pushBox(wallGeos, T, H - 2.15, 1.0, 1.2 + T * 0.5, 2.15 + (H - 2.15) * 0.5, -8.5);
 
     // North wall of Leg A + Leg B (with opening for Alcove 2 at x in [6.7, 8.1])
     addWall(-1.2, 6.7, -16.0 - T, -16.0, H);
     addWall(8.1, 13.2 + T, -16.0 - T, -16.0, H);
     pushBox(wallGeos, 1.4, H - 2.15, T, 7.4, 2.15 + (H - 2.15) * 0.5, -16.0 - T * 0.5);
 
-    // Leg B South wall
-    addWall(1.2, 13.2 + T, -13.6, -13.6 + T, H);
+    // Leg B South wall (with doorway opening for Apt 4C at x in [4.68, 5.72])
+    addWall(1.2, 4.68, -13.6, -13.6 + T, H);
+    addWall(5.72, 13.2 + T, -13.6, -13.6 + T, H);
+    pushBox(wallGeos, 1.04, H - 2.15, T, 5.2, 2.15 + (H - 2.15) * 0.5, -13.6 + T * 0.5);
 
-    // Leg B East end wall (door 4D)
-    addWall(13.2, 13.2 + T, -16.0, -13.6, H);
+    // Leg B East end wall (with doorway opening for Apt 4D at z in [-15.32, -14.28])
+    addWall(13.2, 13.2 + T, -17.0 - T, -15.32, H);
+    addWall(13.2, 13.2 + T, -14.28, -12.6 + T, H);
+    pushBox(wallGeos, T, H - 2.15, 1.04, 13.2 + T * 0.5, 2.15 + (H - 2.15) * 0.5, -14.8);
+
+    // ─── APARTMENT 4B INTERIOR + JAMMED FIRE DOOR ─────────────────────────────
+    addWall(1.2, 5.2 + T, -10.5 - T, -10.5, H); // North wall
+    addWall(1.2, 5.2 + T, -6.5, -6.5 + T, H);   // South wall
+    addWall(5.2, 5.2 + T, -10.5, -9.0, H);      // East wall N of fire door
+    addWall(5.2, 5.2 + T, -8.0, -6.5, H);       // East wall S of fire door
+    pushBox(wallGeos, T, H - 2.15, 1.0, 5.2 + T * 0.5, 2.15 + (H - 2.15) * 0.5, -8.5);
+    // Jammed interior fire door (lower + upper frame with eye-level viewing slit)
+    pushBox(metalGeos, 0.08, 1.32, 1.0, 5.26, 0.66, -8.5);
+    pushBox(metalGeos, 0.08, 0.5, 1.0, 5.26, 1.9, -8.5);
+    this.collision.addBox(5.16, 5.38, -9.05, -7.95, 'jammed_fire_door');
+    // Recess behind jammed fire door
+    addWall(5.2, 6.4 + T, -9.6 - T, -9.6, H, false);
+    addWall(5.2, 6.4 + T, -7.4, -7.4 + T, H, false);
+    addWall(6.4, 6.4 + T, -9.6 - T, -7.4 + T, H, false);
+
+    // ─── APARTMENT 4C INTERIOR (institutional-grey child's room) ──────────────
+    addWall(3.4 - T, 3.4, -13.6, -11.2 + T, H, false); // West wall
+    addWall(7.4, 7.4 + T, -13.6, -11.2 + T, H, false); // East wall
+    addWall(3.4 - T, 7.4 + T, -11.2, -11.2 + T, H, false); // South wall
+    // Stripped child's bed frame & shelf
+    pushBox(woodGeos, 0.95, 0.38, 1.65, 6.65, 0.19, -12.25);
+    this.collision.addCentered(6.65, -12.25, 0.95, 1.65, 'prop_child_bed');
+    pushBox(woodGeos, 0.9, 0.72, 0.35, 4.0, 0.36, -11.45);
+    this.collision.addCentered(4.0, -11.45, 0.9, 0.35, 'prop_shelf_4c');
+
+    // ─── APARTMENT 4D INTERIOR (compliance office) ─────────────────────────────
+    addWall(13.2, 17.6 + T, -17.0 - T, -17.0, H); // North wall
+    addWall(13.2, 17.6 + T, -12.6, -12.6 + T, H); // South wall
+    addWall(17.6, 17.6 + T, -17.0 - T, -12.6 + T, H); // East wall
+    pushBox(metalGeos, 0.85, 0.74, 1.45, 16.4, 0.37, -14.8);
+    this.collision.addCentered(16.4, -14.8, 0.85, 1.45, 'prop_desk_4d');
 
     // ─── APARTMENT 4A INTERIOR (enterable vertical-slice loop space) ───────────
     addWall(-6.2 - T, -6.2, -8.6 - T, -4.4 + T, H); // West wall
@@ -295,45 +375,67 @@ export class FloorFourCorridor {
     pushBox(metalGeos, 0.09, 0.09, 1.32, -1.2, 2.16, -6.5);
     addStencil('4A', -1.17, 2.38, -6.5, Math.PI / 2);
 
-    // Door 4B (East wall at z = -8.5, sealed with crossed yellow demolition tape)
-    pushBox(woodGeos, 0.06, 2.1, 1.0, 1.18, 1.05, -8.5);
+    // Door 4B (East wall at z = -8.5, sealed with crossed yellow demolition tape until 04:30)
     pushBox(metalGeos, 0.09, 2.16, 0.08, 1.19, 1.08, -7.98);
     pushBox(metalGeos, 0.09, 2.16, 0.08, 1.19, 1.08, -9.02);
     pushBox(metalGeos, 0.09, 0.09, 1.12, 1.19, 2.16, -8.5);
-    // Yellow demolition tape X across 4B
-    const tape1 = new THREE.BoxGeometry(0.02, 0.07, 1.38);
-    tape1.rotateX(0.62);
-    tape1.translate(1.135, 1.26, -8.5);
-    tapeGeos.push(tape1);
-    const tape2 = new THREE.BoxGeometry(0.02, 0.07, 1.38);
-    tape2.rotateX(-0.62);
-    tape2.translate(1.135, 1.26, -8.5);
-    tapeGeos.push(tape2);
     addStencil('4B', 1.17, 2.38, -8.5, -Math.PI / 2);
 
-    // Door 4C (South wall of Leg B at x = 5.2)
-    pushBox(woodGeos, 1.0, 2.1, 0.06, 5.2, 1.05, -13.62);
+    // Removable Door 4B seal (door slab + crossed yellow demolition tape)
+    const sealDoorGeo = new THREE.BoxGeometry(0.06, 2.1, 1.0);
+    const sealDoorMesh = new THREE.Mesh(sealDoorGeo, darkWoodMat);
+    sealDoorMesh.position.set(1.18, 1.05, -8.5);
+    this.door4BSealGroup.add(sealDoorMesh);
+    this.disposables.push(sealDoorGeo);
+
+    const sealTapeGeos: THREE.BufferGeometry[] = [];
+    const t1 = new THREE.BoxGeometry(0.02, 0.07, 1.38);
+    t1.rotateX(0.62);
+    t1.translate(1.135, 1.26, -8.5);
+    sealTapeGeos.push(t1);
+    const t2 = new THREE.BoxGeometry(0.02, 0.07, 1.38);
+    t2.rotateX(-0.62);
+    t2.translate(1.135, 1.26, -8.5);
+    sealTapeGeos.push(t2);
+    const mergedSealTape = BufferGeometryUtils.mergeGeometries(sealTapeGeos, false);
+    t1.dispose();
+    t2.dispose();
+    if (mergedSealTape) {
+      this.door4BSealGroup.add(new THREE.Mesh(mergedSealTape, tapeMat));
+      this.disposables.push(mergedSealTape);
+    }
+    this.group.add(this.door4BSealGroup);
+    this.collision.addBox(1.15, 1.42, -9.05, -7.95, 'door_4b_seal');
+
+    // Door 4C (open frame on South wall of Leg B at x = 5.2)
     pushBox(metalGeos, 0.08, 2.16, 0.09, 4.68, 1.08, -13.61);
     pushBox(metalGeos, 0.08, 2.16, 0.09, 5.72, 1.08, -13.61);
     pushBox(metalGeos, 1.12, 0.09, 0.09, 5.2, 2.16, -13.61);
     addStencil('4C', 5.2, 2.38, -13.64, Math.PI);
 
-    // Door 4D (End wall of Leg B at x = 13.18)
-    pushBox(woodGeos, 0.06, 2.1, 1.0, 13.18, 1.05, -14.8);
+    // Door 4D (open frame on East end wall of Leg B at x = 13.19)
     pushBox(metalGeos, 0.09, 2.16, 0.08, 13.19, 1.08, -14.28);
     pushBox(metalGeos, 0.09, 2.16, 0.08, 13.19, 1.08, -15.32);
     pushBox(metalGeos, 0.09, 0.09, 1.12, 13.19, 2.16, -14.8);
     addStencil('4D', 13.15, 2.38, -14.8, -Math.PI / 2);
 
     // ─── INTERACTIVE ACOUSTIC RELAYS ───────────────────────────────────────────
+    const heroRelayBox = assets?.models.relay_box;
     const createRelay = (
-      id: 'RELAY 4A' | 'RELAY 4B',
+      id: RelayId,
       x: number,
       z: number,
       rotY: number,
       initialState: RelayState,
     ): AcousticRelay => {
-      pushBox(relayGeos, 0.34, 0.44, 0.14, x, 1.38, z, rotY);
+      if (heroRelayBox) {
+        const relayClone = heroRelayBox.clone();
+        relayClone.position.set(x, 1.38, z);
+        relayClone.rotation.y = rotY;
+        this.group.add(relayClone);
+      } else {
+        pushBox(relayGeos, 0.34, 0.44, 0.14, x, 1.38, z, rotY);
+      }
 
       const ledMat = new THREE.MeshStandardMaterial({
         color: initialState === 'drifting' ? 0x6b1111 : 0x5c3c0e,
@@ -376,6 +478,54 @@ export class FloorFourCorridor {
     createRelay('RELAY 4B', 1.12, -12.6, -Math.PI / 2, 'drifting');
     // RELAY 4A mounted along Leg B North wall near door 4D
     createRelay('RELAY 4A', 10.6, -15.92, 0, 'nominal');
+    // RELAY 4C mounted inside Apt 4C (child's room)
+    createRelay('RELAY 4C', 5.4, -11.28, Math.PI, 'nominal');
+    // RELAY 4D mounted inside Apt 4D (compliance office)
+    createRelay('RELAY 4D', 15.2, -16.92, 0, 'nominal');
+    // RELAY 4B-CORE mounted inside Apt 4B (04:30 Climax)
+    createRelay('RELAY 4B-CORE', 3.2, -10.42, 0, 'nominal');
+
+    // ─── DIEGETIC STORY OBJECTS ([E] to inspect/play) ────────────────────────
+    const paperMat = new THREE.MeshStandardMaterial({
+      color: 0xd8d3c2,
+      roughness: 0.85,
+    });
+    const binderMat = new THREE.MeshStandardMaterial({
+      color: 0x263547,
+      roughness: 0.65,
+    });
+    this.disposables.push(paperMat, binderMat);
+
+    const addStoryProp = (
+      id: StoryObjectId,
+      prompt: string,
+      x: number,
+      y: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      mat: THREE.Material,
+    ): void => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      this.group.add(mesh);
+      this.disposables.push(geo);
+      this.storyObjects.push({
+        id,
+        prompt,
+        position: new THREE.Vector3(x, y, z),
+      });
+    };
+
+    // Apt 4A: Eviction Notice + Tape Log #1
+    addStoryProp('eviction_notice', '[E] INSPECT EVICTION NOTICE (APT 4A)', -2.9, 0.76, -5.1, 0.24, 0.01, 0.32, paperMat);
+    addStoryProp('tape_log_1', '[E] PLAY TAPE LOG #1 (APT 4A)', -5.4, 0.08, -5.0, 0.26, 0.09, 0.18, relayBodyMat);
+    // Apt 4C: Tape Log #2
+    addStoryProp('tape_log_2', '[E] PLAY TAPE LOG #2 (APT 4C)', 4.0, 0.76, -11.45, 0.26, 0.09, 0.18, relayBodyMat);
+    // Apt 4D: Municipal Compliance Binder
+    addStoryProp('compliance_binder', '[E] OPEN MUNICIPAL COMPLIANCE BINDER (APT 4D)', 16.3, 0.77, -14.8, 0.32, 0.05, 0.26, binderMat);
 
     // Ambient dripping/groaning pipe emitters for the parabolic acoustic scope
     this.emitters.push(
@@ -401,7 +551,8 @@ export class FloorFourCorridor {
       geos: THREE.BufferGeometry[],
       mat: THREE.Material,
       receiveShadow = true,
-    ): THREE.Mesh => {
+    ): THREE.Mesh | null => {
+      if (geos.length === 0) return null;
       const merged = BufferGeometryUtils.mergeGeometries(geos, false);
       for (const g of geos) g.dispose();
       if (!merged) {
@@ -415,7 +566,7 @@ export class FloorFourCorridor {
       return mesh;
     };
 
-    this.group.add(
+    const mergedMeshes = [
       buildMerged('corridor_walls', wallGeos, wallMat, true),
       buildMerged('corridor_dado', dadoGeos, dadoMat, true),
       buildMerged('corridor_floor', floorGeos, floorMat, true),
@@ -424,7 +575,10 @@ export class FloorFourCorridor {
       buildMerged('corridor_wood', woodGeos, darkWoodMat, true),
       buildMerged('corridor_tape', tapeGeos, tapeMat, false),
       buildMerged('corridor_relays', relayGeos, relayBodyMat, false),
-    );
+    ];
+    for (const m of mergedMeshes) {
+      if (m) this.group.add(m);
+    }
 
     // ─── LIGHTING (WCAG 2.3.1 smooth sodium-vapor dimming <= 2 Hz) ──────────────
     this.ambientLight = new THREE.HemisphereLight(0x3a434c, 0x12100d, 0.36);
@@ -437,9 +591,13 @@ export class FloorFourCorridor {
       [6.8, H - 0.08, -14.8, 4.6, 1.65],
       [11.8, H - 0.08, -14.8, 4.2, 1.15],
       [-3.5, H - 0.08, -6.5, 2.6, 0.55], // dim bulb inside Apt 4A
+      [5.4, H - 0.08, -12.4, 2.8, 0.7],  // dim bulb inside Apt 4C
+      [15.4, H - 0.08, -14.8, 3.0, 0.85], // dim bulb inside Apt 4D
+      [3.2, H - 0.08, -8.5, 2.4, 0.6],   // dim bulb inside Apt 4B
     ];
 
-    for (const [lx, ly, lz, intensity, rate] of sodiumPositions) {
+    for (let idx = 0; idx < sodiumPositions.length; idx += 1) {
+      const [lx, ly, lz, intensity, rate] = sodiumPositions[idx];
       const tubeMat = new THREE.MeshStandardMaterial({
         color: 0xffd194,
         emissive: new THREE.Color(0xff9c38),
@@ -456,6 +614,9 @@ export class FloorFourCorridor {
       const light = new THREE.PointLight(0xffa94d, intensity, 9.5, 1.7);
       light.position.set(lx, ly - 0.14, lz);
       light.castShadow = false; // Zero shadow cost on corridor lights
+      if (idx >= 5) {
+        light.userData.optionalFillLight = true;
+      }
       this.group.add(light);
 
       this.sodiumLights.push({
@@ -468,11 +629,11 @@ export class FloorFourCorridor {
     }
   }
 
-  public getRelayById(id: 'RELAY 4A' | 'RELAY 4B'): AcousticRelay | undefined {
+  public getRelayById(id: RelayId): AcousticRelay | undefined {
     return this.relays.find((r) => r.id === id);
   }
 
-  public setRelayState(id: 'RELAY 4A' | 'RELAY 4B', state: RelayState): void {
+  public setRelayState(id: RelayId, state: RelayState): void {
     const relay = this.getRelayById(id);
     if (!relay || relay.state === state) return;
     relay.state = state;
@@ -491,6 +652,36 @@ export class FloorFourCorridor {
       relay.ledMat.emissiveIntensity = 2.2;
     }
     gameEvents.emitRelay(id, state);
+  }
+
+  public setUnit4BOpen(open: boolean): void {
+    if (this.unit4BOpen === open) return;
+    this.unit4BOpen = open;
+    this.door4BSealGroup.visible = !open;
+    if (open) {
+      this.collision.removeByTag('door_4b_seal');
+    } else {
+      this.collision.addBox(1.15, 1.42, -9.05, -7.95, 'door_4b_seal');
+    }
+  }
+
+  public isUnit4BOpen(): boolean {
+    return this.unit4BOpen;
+  }
+
+  public findNearestStoryObject(pos: THREE.Vector3, maxDist = 2.0): StoryObject | null {
+    let best: StoryObject | null = null;
+    let bestDistSq = maxDist * maxDist;
+    for (const obj of this.storyObjects) {
+      const dx = pos.x - obj.position.x;
+      const dz = pos.z - obj.position.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        best = obj;
+      }
+    }
+    return best;
   }
 
   public findNearestDriftingRelay(pos: THREE.Vector3, maxDist = 2.1): AcousticRelay | null {

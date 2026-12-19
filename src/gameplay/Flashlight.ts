@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { ProceduralFoley } from '../audio/ProceduralFoley';
 import { gameEvents } from '../core/EventBus';
+import type { LoadedAssets } from '../render/AssetLoader';
 
 const BATTERY_DRAIN_SEC = 45.0; // full -> empty in ~45s
 const CRANK_CHARGE_PER_SEC = 38.0; // ~2.6s hold to full charge
@@ -22,21 +23,28 @@ export class Flashlight {
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
-  constructor(camera: THREE.Camera) {
+  constructor(camera: THREE.Camera, assets?: LoadedAssets) {
     this.rig.name = 'hand_crank_flashlight';
     this.rig.position.set(0.24, -0.18, -0.25);
 
-    // Compact brass/steel cylinder body
-    const bodyGeo = new THREE.CylinderGeometry(0.032, 0.026, 0.22, 12);
-    bodyGeo.rotateX(Math.PI / 2);
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x26292e,
-      roughness: 0.45,
-      metalness: 0.72,
-    });
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
-    this.rig.add(body);
-    this.disposables.push(bodyGeo, bodyMat);
+    const heroFlashlight = assets?.models.dynamo_flashlight;
+    if (heroFlashlight) {
+      const flashClone = heroFlashlight.clone();
+      flashClone.scale.setScalar(1.0);
+      this.rig.add(flashClone);
+    } else {
+      // Compact brass/steel cylinder body
+      const bodyGeo = new THREE.CylinderGeometry(0.032, 0.026, 0.22, 12);
+      bodyGeo.rotateX(Math.PI / 2);
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x26292e,
+        roughness: 0.45,
+        metalness: 0.72,
+      });
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      this.rig.add(body);
+      this.disposables.push(bodyGeo, bodyMat);
+    }
 
     // Tight SpotLight cone (no shadow map to stay well within WebGPU 1-shadow budget)
     this.spotLight = new THREE.SpotLight(0xffe7c2, 0, 18, Math.PI * 0.16, 0.55, 1.35);

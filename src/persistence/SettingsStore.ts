@@ -1,8 +1,11 @@
+import type { QualityTier } from '../render/QualityManager';
+
 export interface PlayerSettings {
   fov: number;
   headBob: boolean;
   masterVolume: number;
   closedCaptions: boolean;
+  qualityTier: QualityTier;
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -10,6 +13,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   headBob: true,
   masterVolume: 0.7,
   closedCaptions: true,
+  qualityTier: 'HIGH',
 };
 
 const DB_NAME = 'quiet_hours_db';
@@ -28,8 +32,12 @@ function sanitizeSettings(raw: Partial<PlayerSettings> | undefined): PlayerSetti
   const closedCaptions = typeof raw?.closedCaptions === 'boolean'
     ? raw.closedCaptions
     : DEFAULT_SETTINGS.closedCaptions;
+  const qualityTier: QualityTier =
+    raw?.qualityTier === 'HIGH' || raw?.qualityTier === 'MEDIUM' || raw?.qualityTier === 'LOW'
+      ? raw.qualityTier
+      : DEFAULT_SETTINGS.qualityTier;
 
-  return { fov, headBob, masterVolume, closedCaptions };
+  return { fov, headBob, masterVolume, closedCaptions, qualityTier };
 }
 
 export class SettingsStore {

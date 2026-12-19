@@ -1,0 +1,19 @@
+{
+  "name": "QUIET HOURS",
+  "short_name": "QUIET HOURS",
+  "description": "Adult psychological and narrative browser horror game — Block 14, Mercer Annex.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#080a0d",
+  "theme_color": "#080a0d",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%23080a0d'/%3E%3Crect x='36' y='36' width='120' height='120' fill='none' stroke='%23ff9f33' stroke-width='12'/%3E%3Ccircle cx='96' cy='96' r='18' fill='%23ff9f33'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

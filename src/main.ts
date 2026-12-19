@@ -6,19 +6,27 @@ import { AudioEngine } from './audio/AudioEngine';
 import { ProceduralFoley } from './audio/ProceduralFoley';
 import { gameEvents } from './core/EventBus';
 import { Loop } from './ecs/Loop';
+import { DecoyChimeManager } from './gameplay/DecoyChime';
 import { Flashlight } from './gameplay/Flashlight';
 import { ParabolicScope } from './gameplay/ParabolicScope';
 import { PLAYER_RADIUS, PlayerController } from './gameplay/PlayerController';
 import { ShiftManager } from './gameplay/ShiftManager';
 import { BasementBooth } from './level/BasementBooth';
-import { FloorFourCorridor } from './level/FloorFourCorridor';
+import { DawnLobby } from './level/DawnLobby';
+import { FloorFourCorridor, type RelayId } from './level/FloorFourCorridor';
 import { WorldCollision } from './level/WorldCollision';
 import { ColdOpen } from './narrative/ColdOpen';
+import { EndingSequence } from './narrative/EndingSequence';
+import { ShiftProgression, type ShiftPhase } from './narrative/ShiftProgression';
+import { MetaStore, type MetaState } from './persistence/MetaStore';
 import { SettingsStore, type PlayerSettings } from './persistence/SettingsStore';
 import { TelemetryStore, type RunTelemetry } from './persistence/TelemetryStore';
+import { AssetLoader } from './render/AssetLoader';
+import { QualityManager } from './render/QualityManager';
 import { GameRenderer } from './render/Renderer';
 import { Captions } from './ui/Captions';
 import { DebugHud } from './ui/DebugHud';
+import { DocumentOverlay } from './ui/DocumentOverlay';
 import { ParabolicHud } from './ui/ParabolicHud';
 import { PauseMenu } from './ui/PauseMenu';
 import { SafetySplash } from './ui/SafetySplash';
@@ -28,16 +36,23 @@ declare global {
     __QUIET_HOURS_DEBUG__?: {
       activeZone: () => ActiveZone;
       coldOpenPhase: () => string;
+      shiftPhase: () => ShiftPhase;
+      endingPhase: () => string;
       playerPos: () => { x: number; y: number; z: number };
       menace: () => number;
       stalkerState: () => string;
       stalkerPos: () => { x: number; z: number };
       relaysCalibrated: () => number;
+      decoyCharges: () => number;
+      documentOpen: () => string | null;
+      metaState: () => MetaState;
       scopeActive: () => boolean;
       paused: () => boolean;
       caught: () => boolean;
       getTelemetry: () => RunTelemetry;
       emitSyntheticCrank: () => void;
+      jumpToPhase: (phase: ShiftPhase) => void;
+      teleportPlayer: (x: number, z: number, yaw?: number) => void;
     };
   }
 }
@@ -46,7 +61,7 @@ const MOUSE_SENSITIVITY = 0.0021;
 const MAX_PITCH = 1.32;
 const RELAY_CALIBRATE_DURATION_SEC = 3.5;
 
-type ActiveZone = 'booth' | 'corridor';
+type ActiveZone = 'booth' | 'corridor' | 'lobby';
 
 async function bootstrap(): Promise<void> {
   const appRoot = document.getElementById('app');
@@ -58,16 +73,27 @@ async function bootstrap(): Promise<void> {
   let currentSettings: PlayerSettings = await settingsStore.load();
   const telemetryStore = new TelemetryStore();
   await telemetryStore.load();
+  const metaStore = new MetaStore();
+  const currentMeta: MetaState = await metaStore.load();
+  metaStore.applyPostEndingEffects();
 
   const gameRenderer = await GameRenderer.create(appRoot, currentSettings.fov);
-  const booth = new BasementBooth();
-  const corridor = new FloorFourCorridor();
+  const assetLoader = new AssetLoader();
+  const loadedAssets = await assetLoader.loadAll();
+  const qualityManager = new QualityManager(currentSettings.qualityTier);
+
+  const booth = new BasementBooth(loadedAssets);
+  const corridor = new FloorFourCorridor(loadedAssets);
+  const dawnLobby = new DawnLobby(loadedAssets);
   corridor.group.visible = false;
+  dawnLobby.group.visible = false;
 
   gameRenderer.scene.add(booth.group);
   gameRenderer.scene.add(corridor.group);
+  gameRenderer.scene.add(dawnLobby.group);
   // Camera must be in the scene so attached hand-crank flashlight & dust cone render
   gameRenderer.scene.add(gameRenderer.camera);
+  qualityManager.setTier(currentSettings.qualityTier, gameRenderer, gameRenderer.scene);
 
   // Build booth collision volume from room bounds + desk AABBs
   const boothCollision = new WorldCollision();
@@ -88,9 +114,14 @@ async function bootstrap(): Promise<void> {
   const debugHud = new DebugHud(appRoot);
   const captions = new Captions(appRoot, currentSettings.closedCaptions);
   const parabolicHud = new ParabolicHud(appRoot);
+  const documentOverlay = new DocumentOverlay(appRoot);
+  const shiftProgression = new ShiftProgression(appRoot);
   const audioEngine = new AudioEngine();
   const foley = new ProceduralFoley(audioEngine);
+  const decoyChime = new DecoyChimeManager(audioEngine, foley);
+  corridor.group.add(decoyChime.group);
   const coldOpen = new ColdOpen(booth, audioEngine, foley, captions);
+  const endingSequence = new EndingSequence(appRoot, dawnLobby, foley, captions, metaStore);
 
   const navGrid = new NavGrid(corridor.collision, {
     x: corridor.spawnPosition.x,
@@ -179,18 +210,22 @@ async function bootstrap(): Promise<void> {
   player.setPose(-0.35, 0.85, -0.22, -0.06);
   player.applyCameraTransform(gameRenderer.camera, 0);
 
-  const flashlight = new Flashlight(gameRenderer.camera);
+  const flashlight = new Flashlight(gameRenderer.camera, loadedAssets);
   const parabolicScope = new ParabolicScope();
 
   let activeZone: ActiveZone = 'booth';
   let doorUnlocked = false;
   let shiftStarted = false;
   let paused = true;
-  let calibratingRelayId: 'RELAY 4A' | 'RELAY 4B' | null = null;
+  let calibratingRelayId: RelayId | null = null;
   let lastRelayNoiseAt = 0;
+  let betrayalPlaybackSec = 0;
+  let betrayalTapTimer = 0;
+  let climaxTapTimer = 0;
 
   const keys = new Set<string>();
   const tmpDoorPos = new THREE.Vector3();
+  const tmpClipPos = new THREE.Vector3();
 
   const requestLockSafe = (): void => {
     const canvas = gameRenderer.renderer.domElement;
@@ -211,7 +246,7 @@ async function bootstrap(): Promise<void> {
   let pauseMenu!: PauseMenu;
   let loop!: Loop;
 
-  const enterCorridor = (): void => {
+  const enterCorridor = (overridePhase?: ShiftPhase): void => {
     activeZone = 'corridor';
     catching = false;
     caught = false;
@@ -220,31 +255,140 @@ async function bootstrap(): Promise<void> {
     stalkerFailOverlay.hidden = true;
     stalkerFailOverlay.style.display = 'none';
     booth.group.visible = false;
+    dawnLobby.group.visible = false;
     corridor.group.visible = true;
     gameRenderer.scene.fog = new THREE.FogExp2(0x090b0e, 0.085);
+
+    const nextPhase: ShiftPhase =
+      overridePhase ??
+      (shiftProgression.getPhase() === 'cold_open' ||
+      shiftProgression.getPhase() === 'betrayal_booth'
+        ? shiftProgression.getPhase() === 'betrayal_booth'
+          ? 'climax_4b'
+          : 'hour_00'
+        : shiftProgression.getPhase());
+
+    shiftProgression.setPhase(nextPhase);
+    shiftProgression.setHudVisible(true);
+
     player.setPose(corridor.spawnPosition.x, corridor.spawnPosition.z, corridor.spawnYaw, 0);
     player.applyCameraTransform(gameRenderer.camera, 0);
     parabolicHud.setHudVisible(true);
     foley.playDoorCreak();
     gameEvents.emitNoise([corridor.spawnPosition.x, 1.4, corridor.spawnPosition.z], 16, 'door');
-    captions.showCaption('[FLOOR 4 — STAIRWELL B] Locate drifting RELAY 4B. Hold [RMB] for acoustic scope.', 5.0);
     macroDirector.reset();
-    stalker.spawnOnFloor4();
-    shiftManager.startCorridorShift();
+
+    if (nextPhase === 'climax_4b') {
+      corridor.setUnit4BOpen(true);
+      navGrid.rebuild(corridor.collision);
+      stalker.setStationaryAt4B(5.7, -8.5, -Math.PI / 2);
+      climaxTapTimer = 0.8;
+      captions.showCaption('[04:30 — UNIT 4B] Demolition tape torn open. Calibrate RELAY 4B-CORE.', 5.5);
+    } else {
+      corridor.setUnit4BOpen(false);
+      navGrid.rebuild(corridor.collision);
+      stalker.spawnOnFloor4();
+      captions.showCaption('[FLOOR 4 — STAIRWELL B] Locate drifting RELAY 4B. Hold [RMB] for acoustic scope.', 5.0);
+    }
+
+    shiftManager.startCorridorShift(nextPhase);
   };
 
-  stalkerRetryBtn.addEventListener('click', () => {
-    enterCorridor();
-    setPaused(false);
-    requestLockSafe();
-  });
+  const enterBetrayalBooth = (): void => {
+    activeZone = 'booth';
+    catching = false;
+    caught = false;
+    booth.group.visible = true;
+    corridor.group.visible = false;
+    dawnLobby.group.visible = false;
+    gameRenderer.scene.fog = new THREE.FogExp2(0x06080b, 0.06);
+    stalker.deactivate();
+    shiftManager.stopShift();
+    parabolicHud.setHudVisible(false);
+    parabolicHud.updateTimer(null);
+    shiftProgression.setPhase('betrayal_booth');
+    shiftProgression.setHudVisible(true);
 
-  const shiftManager = new ShiftManager(appRoot, corridor, () => {
-    // Instant [RETRY] inside Floor 4 corridor
-    enterCorridor();
+    booth.setBetrayalState(true);
+    booth.setTapeDeckActive(true);
+    booth.setCrtState('alert');
+    betrayalPlaybackSec = 0;
+    betrayalTapTimer = 0.6;
+    doorUnlocked = true;
+
+    player.setPose(1.15, 0.1, Math.PI / 2, -0.05);
+    player.applyCameraTransform(gameRenderer.camera, 0);
+    foley.playTapeDeckClunk();
+    foley.startReelMotorWhirr();
+    captions.showCaption(
+      '[TAPE LOG #3 — 6 MONTHS AGO] "Unit 4B intercom — false alarm. Muting channel."',
+      5.5,
+    );
+  };
+
+  const enterDawnLobby = (): void => {
+    activeZone = 'lobby';
+    catching = false;
+    caught = false;
+    booth.group.visible = false;
+    corridor.group.visible = false;
+    dawnLobby.group.visible = true;
+    gameRenderer.scene.fog = new THREE.FogExp2(0x9aa2a8, 0.035);
+    stalker.deactivate();
+    shiftManager.stopShift();
+    parabolicHud.setHudVisible(false);
+    parabolicHud.updateTimer(null);
+    shiftProgression.setPhase('dawn_lobby');
+    shiftProgression.setHudVisible(true);
+
+    player.setPose(
+      dawnLobby.spawnPosition.x,
+      dawnLobby.spawnPosition.z,
+      dawnLobby.spawnYaw,
+      0,
+    );
+    player.applyCameraTransform(gameRenderer.camera, 0);
+    endingSequence.enterLobby();
+  };
+
+  const resetToColdOpen = (): void => {
+    activeZone = 'booth';
+    catching = false;
+    caught = false;
+    doorUnlocked = false;
+    catchFade.style.opacity = '0';
+    stalkerFailOverlay.hidden = true;
+    stalkerFailOverlay.style.display = 'none';
+    booth.group.visible = true;
+    corridor.group.visible = false;
+    dawnLobby.group.visible = false;
+    booth.setBetrayalState(false);
+    gameRenderer.scene.fog = new THREE.FogExp2(0x06080b, 0.045);
+    stalker.deactivate();
+    shiftManager.stopShift();
+    decoyChime.resetForShift();
+    parabolicHud.setHudVisible(false);
+    parabolicHud.updateTimer(null);
+    shiftProgression.setPhase('cold_open');
+    shiftProgression.setHudVisible(false);
+    player.setPose(-0.35, 0.85, -0.22, -0.06);
+    player.applyCameraTransform(gameRenderer.camera, 0);
+    coldOpen.start();
+  };
+
+  const handleRetryAction = (): void => {
+    if (shiftProgression.isIronman()) {
+      resetToColdOpen();
+    } else {
+      enterCorridor(shiftProgression.getPhase());
+    }
     setPaused(false);
     requestLockSafe();
-  });
+  };
+
+  stalkerRetryBtn.addEventListener('click', handleRetryAction);
+
+  const shiftManager = new ShiftManager(appRoot, corridor, handleRetryAction);
 
   const handleSettingsChange = (patch: Partial<PlayerSettings>): void => {
     void settingsStore.save(patch).then((updated) => {
@@ -252,12 +396,18 @@ async function bootstrap(): Promise<void> {
       gameRenderer.setFov(updated.fov);
       audioEngine.setMasterVolume(updated.masterVolume);
       captions.setEnabled(updated.closedCaptions);
+      if (patch.qualityTier !== undefined) {
+        qualityManager.setTier(updated.qualityTier, gameRenderer, gameRenderer.scene);
+      }
       splash.sync(updated);
       pauseMenu.sync(updated);
     });
     if (patch.fov !== undefined) gameRenderer.setFov(patch.fov);
     if (patch.masterVolume !== undefined) audioEngine.setMasterVolume(patch.masterVolume);
     if (patch.closedCaptions !== undefined) captions.setEnabled(patch.closedCaptions);
+    if (patch.qualityTier !== undefined) {
+      qualityManager.setTier(patch.qualityTier, gameRenderer, gameRenderer.scene);
+    }
     currentSettings = { ...currentSettings, ...patch };
   };
 
@@ -278,10 +428,16 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  splash = new SafetySplash(appRoot, currentSettings, {
+  splash = new SafetySplash(appRoot, currentSettings, currentMeta, {
     onSettingsChange: handleSettingsChange,
-    onBeginShift: () => {
+    onBeginShift: ({ ironman }) => {
       shiftStarted = true;
+      shiftProgression.setIronman(ironman);
+      shiftManager.setIronman(ironman);
+      if (ironman) {
+        void metaStore.clearCheckpoint();
+      }
+      decoyChime.resetForShift();
       splash.hide();
       setPaused(false);
       requestLockSafe();
@@ -311,6 +467,8 @@ async function bootstrap(): Promise<void> {
   window.__QUIET_HOURS_DEBUG__ = {
     activeZone: () => activeZone,
     coldOpenPhase: () => coldOpen.getPhase(),
+    shiftPhase: () => shiftProgression.getPhase(),
+    endingPhase: () => endingSequence.getPhase(),
     playerPos: () => ({
       x: Number(player.position.x.toFixed(2)),
       y: Number(player.position.y.toFixed(2)),
@@ -323,12 +481,28 @@ async function bootstrap(): Promise<void> {
       z: Number(stalker.position.z.toFixed(2)),
     }),
     relaysCalibrated: () => telemetryStore.getSnapshot().relays_calibrated,
+    decoyCharges: () => decoyChime.getCharges(),
+    documentOpen: () => documentOverlay.getOpenId(),
+    metaState: () => metaStore.getSnapshot(),
     scopeActive: () => parabolicScope.isActive(),
     paused: () => paused,
     caught: () => caught,
     getTelemetry: () => telemetryStore.getSnapshot(),
     emitSyntheticCrank: () => {
       gameEvents.emitNoise([player.position.x, player.position.y, player.position.z], 18, 'crank');
+    },
+    jumpToPhase: (phase: ShiftPhase) => {
+      if (phase === 'betrayal_booth') {
+        enterBetrayalBooth();
+      } else if (phase === 'dawn_lobby') {
+        enterDawnLobby();
+      } else {
+        enterCorridor(phase);
+      }
+    },
+    teleportPlayer: (x: number, z: number, yaw = 0) => {
+      player.setPose(x, z, yaw, 0);
+      player.applyCameraTransform(gameRenderer.camera, 0);
     },
   };
 
@@ -342,6 +516,13 @@ async function bootstrap(): Promise<void> {
   });
 
   const handleKeyDown = (event: KeyboardEvent): void => {
+    if (documentOverlay.isOpen()) {
+      if (event.code === 'Escape' || event.code === 'KeyE') {
+        documentOverlay.close();
+      }
+      return;
+    }
+
     if (event.code === 'Escape' && shiftStarted && !shiftManager.isFailed()) {
       if (paused) {
         setPaused(false);
@@ -363,16 +544,65 @@ async function bootstrap(): Promise<void> {
       flashlight.toggle(foley);
     }
 
+    if (event.code === 'KeyQ' && !event.repeat && activeZone === 'corridor') {
+      decoyChime.toss(gameRenderer.camera, corridor.emitters);
+    }
+
     if (activeZone === 'booth') {
-      coldOpen.handleKeyDown(event.code);
-      if (event.code === 'KeyE' && doorUnlocked) {
+      if (shiftProgression.getPhase() === 'cold_open') {
+        coldOpen.handleKeyDown(event.code);
+      }
+      if (event.code === 'KeyE' && !event.repeat && doorUnlocked) {
         booth.getDoorWorldPosition(tmpDoorPos);
         const dist = Math.hypot(
           player.position.x - tmpDoorPos.x,
           player.position.z - tmpDoorPos.z,
         );
         if (dist <= 2.8) {
-          enterCorridor();
+          if (shiftProgression.getPhase() === 'betrayal_booth') {
+            foley.stopReelMotorWhirr();
+            booth.setTapeDeckActive(false);
+            enterCorridor('climax_4b');
+          } else {
+            enterCorridor('hour_00');
+          }
+        }
+      }
+    } else if (activeZone === 'corridor') {
+      if (event.code === 'KeyE' && !event.repeat) {
+        if (shiftProgression.getPhase() === 'betrayal_return' && player.position.z >= 0.8) {
+          enterBetrayalBooth();
+          return;
+        }
+        const storyObj = corridor.findNearestStoryObject(player.position, 2.0);
+        if (storyObj) {
+          if (storyObj.id === 'eviction_notice' || storyObj.id === 'compliance_binder') {
+            keys.clear();
+            documentOverlay.open(storyObj.id);
+          } else if (storyObj.id === 'tape_log_1') {
+            foley.playTapeDeckClunk();
+            captions.showCaption(
+              '[TAPE LOG #1 — PRIOR DISPATCHER] "Buzzer 4B won\'t stop ringing. Building\'s supposed to be empty."',
+              5.0,
+            );
+          } else if (storyObj.id === 'tape_log_2') {
+            foley.playTapeDeckClunk();
+            captions.showCaption(
+              '[TAPE LOG #2] "Why are we tuning relays inside a kid\'s room? These aren\'t structural sensors."',
+              5.0,
+            );
+          }
+        }
+      }
+    } else if (activeZone === 'lobby') {
+      if (event.code === 'KeyE' && !event.repeat && endingSequence.getPhase() === 'lobby') {
+        dawnLobby.getClipboardWorldPosition(tmpClipPos);
+        const dist = Math.hypot(
+          player.position.x - tmpClipPos.x,
+          player.position.z - tmpClipPos.z,
+        );
+        if (dist <= 2.5) {
+          endingSequence.triggerStamp();
         }
       }
     }
@@ -469,7 +699,12 @@ async function bootstrap(): Promise<void> {
 
       const scopeActive = parabolicScope.isActive();
       const speedScale = scopeActive ? 0.4 : 1.0;
-      const collision = activeZone === 'booth' ? boothCollision : corridor.collision;
+      const collision =
+        activeZone === 'booth'
+          ? boothCollision
+          : activeZone === 'lobby'
+            ? dawnLobby.collision
+            : corridor.collision;
 
       player.update(dt, keys, collision, gameRenderer.camera, foley, {
         headBob: currentSettings.headBob,
@@ -480,25 +715,72 @@ async function bootstrap(): Promise<void> {
       flashlight.update(dt, cranking, scopeActive, gameRenderer.camera, player.position, foley);
 
       if (activeZone === 'booth') {
-        const phase = coldOpen.getPhase();
-        if (!doorUnlocked && (phase === 'doorknob_threat' || phase === 'complete')) {
-          doorUnlocked = true;
-        }
-        if (doorUnlocked) {
+        if (shiftProgression.getPhase() === 'betrayal_booth') {
+          betrayalPlaybackSec += dt;
+          betrayalTapTimer -= dt;
+          if (betrayalTapTimer <= 0 && betrayalPlaybackSec < 5.0) {
+            betrayalTapTimer = 0.85;
+            foley.playDoorTap();
+          }
           booth.getDoorWorldPosition(tmpDoorPos);
           const dist = Math.hypot(
             player.position.x - tmpDoorPos.x,
             player.position.z - tmpDoorPos.z,
           );
           if (dist <= 2.8) {
-            captions.setPrompt('[E] OPEN STAIRWELL DOOR — FLOOR 4');
+            captions.setPrompt('[E] RETURN TO FLOOR 4 — UNIT 4B (04:30)');
           } else {
             captions.setPrompt(null);
           }
+        } else {
+          const phase = coldOpen.getPhase();
+          if (!doorUnlocked && (phase === 'doorknob_threat' || phase === 'complete')) {
+            doorUnlocked = true;
+          }
+          if (doorUnlocked) {
+            booth.getDoorWorldPosition(tmpDoorPos);
+            const dist = Math.hypot(
+              player.position.x - tmpDoorPos.x,
+              player.position.z - tmpDoorPos.z,
+            );
+            if (dist <= 2.8) {
+              captions.setPrompt('[E] OPEN STAIRWELL DOOR — FLOOR 4');
+            } else {
+              captions.setPrompt(null);
+            }
+          }
         }
+      } else if (activeZone === 'lobby') {
+        if (endingSequence.getPhase() === 'lobby') {
+          dawnLobby.getClipboardWorldPosition(tmpClipPos);
+          const dist = Math.hypot(
+            player.position.x - tmpClipPos.x,
+            player.position.z - tmpClipPos.z,
+          );
+          if (dist <= 2.5) {
+            captions.setPrompt('[E] STAMP DEMOLITION CLEARANCE FORM');
+          } else {
+            captions.setPrompt(null);
+          }
+        } else {
+          captions.setPrompt(null);
+        }
+        endingSequence.update(dt, isPaused);
       } else {
+        decoyChime.update(dt, corridor.collision);
+
+        // 04:30 Climax: Stalker stands behind Unit 4B jammed door tapping weak rhythm
+        if (shiftProgression.getPhase() === 'climax_4b') {
+          climaxTapTimer -= dt;
+          if (climaxTapTimer <= 0) {
+            climaxTapTimer = 1.45;
+            foley.playDoorTap();
+          }
+        }
+
         // Corridor interactive Acoustic Relay calibration (Hold [E] 3.5s)
         const nearestRelay = corridor.findNearestDriftingRelay(player.position, 2.2);
+        const nearestStory = corridor.findNearestStoryObject(player.position, 2.0);
         const holdingE = keys.has('KeyE');
 
         if (nearestRelay && holdingE) {
@@ -531,7 +813,20 @@ async function bootstrap(): Promise<void> {
             shiftManager.onRelayCalibrated(nearestRelay.id);
             telemetryStore.recordRelayCalibrated();
             parabolicHud.updateCalibration(null, 0);
-            captions.showCaption(`[${nearestRelay.id}] PHASE ALIGNED — BREAKER RESET`, 4.0);
+
+            const nextPhase = shiftProgression.advanceAfterRelay(nearestRelay.id);
+            const cpHour = shiftProgression.getConfig().checkpointHour;
+            if (!shiftProgression.isIronman() && cpHour !== null) {
+              void metaStore.saveCheckpoint(cpHour);
+            }
+
+            if (nextPhase === 'dawn_lobby') {
+              enterDawnLobby();
+            } else if (nextPhase === 'betrayal_return') {
+              captions.showCaption('[04:00] All corridor relays aligned. Return to Basement Booth.', 5.0);
+            } else {
+              captions.showCaption(`[${nearestRelay.id}] PHASE ALIGNED — BREAKER RESET`, 4.0);
+            }
           }
         } else {
           if (calibratingRelayId) {
@@ -543,8 +838,26 @@ async function bootstrap(): Promise<void> {
             foley.stopRelayHum();
           }
           parabolicHud.updateCalibration(null, 0);
-          if (nearestRelay) {
+          if (shiftProgression.getPhase() === 'betrayal_return' && player.position.z >= 0.8) {
+            captions.setPrompt('[E] RETURN TO BASEMENT BOOTH');
+          } else if (nearestRelay && nearestStory) {
+            const dRelay = Math.hypot(
+              player.position.x - nearestRelay.position.x,
+              player.position.z - nearestRelay.position.z,
+            );
+            const dStory = Math.hypot(
+              player.position.x - nearestStory.position.x,
+              player.position.z - nearestStory.position.z,
+            );
+            captions.setPrompt(
+              dStory <= dRelay
+                ? nearestStory.prompt
+                : `HOLD [E] CALIBRATE ${nearestRelay.id} (3.5s)`,
+            );
+          } else if (nearestRelay) {
             captions.setPrompt(`HOLD [E] CALIBRATE ${nearestRelay.id} (3.5s)`);
+          } else if (nearestStory) {
+            captions.setPrompt(nearestStory.prompt);
           } else {
             captions.setPrompt(null);
           }
@@ -557,6 +870,7 @@ async function bootstrap(): Promise<void> {
           flashlight.isEnabled() && !scopeActive,
           player.getCrouching(),
           player.getBreathRemaining(),
+          decoyChime.getCharges(),
         );
         parabolicHud.updateTimer(shiftManager.getCountdown());
 
@@ -603,14 +917,23 @@ async function bootstrap(): Promise<void> {
 
     audioEngine.syncListener(gameRenderer.camera);
     if (activeZone === 'booth') {
-      coldOpen.update(dt, isPaused);
+      if (shiftProgression.getPhase() === 'betrayal_booth') {
+        captions.update(dt);
+      } else {
+        coldOpen.update(dt, isPaused);
+      }
       booth.update(elapsed);
+    } else if (activeZone === 'lobby') {
+      captions.update(dt);
     } else {
       captions.update(dt);
       shiftManager.update(dt, isPaused);
       corridor.update(elapsed);
     }
 
+    if (!isPaused) {
+      qualityManager.updateDrs(dt, gameRenderer);
+    }
     gameRenderer.render();
 
     const stats = gameRenderer.getStats();
@@ -630,6 +953,14 @@ async function bootstrap(): Promise<void> {
 
   loop.setPaused(true);
   loop.start();
+
+  if ('serviceWorker' in navigator) {
+    const base = import.meta.env.BASE_URL || './';
+    const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
+    void navigator.serviceWorker.register(swUrl).catch(() => {
+      // Service worker registration is optional in headless or restricted contexts
+    });
+  }
 }
 
 void bootstrap().catch((err: unknown) => {

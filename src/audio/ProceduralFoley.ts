@@ -690,6 +690,84 @@ export class ProceduralFoley {
     sub.stop(now + 0.82);
   }
 
+  /** Rhythmic metallic ping for Magnetic Acoustic Decoy Chime */
+  public playDecoyPing(target?: AudioNode | null): void {
+    const ctx = this.audio.getContext();
+    const dest = this.resolveTarget(target);
+    if (!ctx || !dest) return;
+
+    const now = ctx.currentTime;
+    const freqs = [1480, 2210, 3120];
+    const gains = [0.16, 0.1, 0.055];
+
+    for (let i = 0; i < freqs.length; i += 1) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], now);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(gains[i], now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(now);
+      osc.stop(now + 0.46);
+    }
+  }
+
+  /** Weak muffled rhythmic tapping behind a jammed fire door */
+  public playDoorTap(target?: AudioNode | null): void {
+    const ctx = this.audio.getContext();
+    const dest = this.resolveTarget(target);
+    if (!ctx || !dest) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.09);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 340;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** Heavy rubber compliance stamp on clipboard */
+  public playStampThud(target?: AudioNode | null): void {
+    const ctx = this.audio.getContext();
+    const dest = this.resolveTarget(target);
+    if (!ctx || !dest) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.08);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.35, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
   public dispose(): void {
     this.stopReelMotorWhirr();
     this.stopRelayHum();

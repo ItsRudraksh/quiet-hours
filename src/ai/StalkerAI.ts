@@ -164,6 +164,22 @@ export class StalkerAI {
     }
   }
 
+  /**
+   * 04:30 Climax: places the Stalker motionless behind Unit 4B's jammed interior fire door.
+   */
+  public setStationaryAt4B(x: number, z: number, yaw: number): void {
+    this.deactivate();
+    this.state = 'BACKSTAGE';
+    this.seesPlayer = false;
+    this.position.set(x, 0, z);
+    this.stalkerAudioPos.set(x, 1.45, z);
+    this.yaw = yaw;
+    this.visual.group.position.copy(this.position);
+    this.visual.group.rotation.y = this.yaw;
+    this.visual.group.visible = true;
+    this.visual.update(0.016, 0, 0, false);
+  }
+
   public getState(): StalkerState {
     return this.state;
   }
@@ -219,9 +235,9 @@ export class StalkerAI {
       }
     }
 
-    // Buffer player NoiseEvent for 4-second acoustic mimicry
+    // Buffer player NoiseEvent for 4-second acoustic mimicry (skip decoy chimes)
     const now = performance.now();
-    if (!this.pendingMimic && now >= this.nextMimicQueueAt && this.state !== 'RETREAT') {
+    if (ev.type !== 'decoy' && !this.pendingMimic && now >= this.nextMimicQueueAt && this.state !== 'RETREAT') {
       this.pendingMimic = {
         type: ev.type,
         triggerAt: now + 4000,

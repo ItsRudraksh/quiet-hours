@@ -4,7 +4,8 @@ export type NoiseEventType =
   | 'crank'
   | 'relay'
   | 'gasp'
-  | 'door';
+  | 'door'
+  | 'decoy';
 
 export interface NoiseEvent {
   id: number;

@@ -1,4 +1,5 @@
 import type { PlayerSettings } from '../persistence/SettingsStore';
+import type { QualityTier } from '../render/QualityManager';
 
 export interface PauseMenuCallbacks {
   onResume: () => void;
@@ -14,6 +15,7 @@ export class PauseMenu {
   private readonly volumeInput: HTMLInputElement;
   private readonly volumeValue: HTMLSpanElement;
   private readonly captionsInput: HTMLInputElement;
+  private readonly qualitySelect: HTMLSelectElement;
   private readonly resumeButton: HTMLButtonElement;
   private readonly exportButton: HTMLButtonElement;
 
@@ -65,6 +67,17 @@ export class PauseMenu {
               <span class="qh-toggle-text">DIRECTIONAL</span>
             </span>
           </label>
+
+          <label class="qh-control-row">
+            <span class="qh-control-label">QUALITY TIER</span>
+            <span class="qh-control-right">
+              <select id="qh-pause-quality" style="background:#10141a;color:#d7dce2;border:1px solid rgba(255,166,62,0.35);padding:4px 8px;font-family:ui-monospace,monospace;font-size:11px;">
+                <option value="HIGH" ${initialSettings.qualityTier === 'HIGH' ? 'selected' : ''}>HIGH (1.0x)</option>
+                <option value="MEDIUM" ${initialSettings.qualityTier === 'MEDIUM' ? 'selected' : ''}>MEDIUM (0.85x)</option>
+                <option value="LOW" ${initialSettings.qualityTier === 'LOW' ? 'selected' : ''}>LOW (0.65x)</option>
+              </select>
+            </span>
+          </label>
         </div>
 
         <button id="qh-resume-btn" class="qh-btn-primary" type="button">RESUME SHIFT</button>
@@ -79,6 +92,7 @@ export class PauseMenu {
     this.volumeInput = this.root.querySelector('#qh-pause-volume') as HTMLInputElement;
     this.volumeValue = this.root.querySelector('#qh-pause-volume-val') as HTMLSpanElement;
     this.captionsInput = this.root.querySelector('#qh-pause-captions') as HTMLInputElement;
+    this.qualitySelect = this.root.querySelector('#qh-pause-quality') as HTMLSelectElement;
     this.resumeButton = this.root.querySelector('#qh-resume-btn') as HTMLButtonElement;
     this.exportButton = this.root.querySelector('#qh-export-telemetry-btn') as HTMLButtonElement;
 
@@ -102,6 +116,10 @@ export class PauseMenu {
       callbacks.onSettingsChange({ closedCaptions: this.captionsInput.checked });
     });
 
+    this.qualitySelect.addEventListener('change', () => {
+      callbacks.onSettingsChange({ qualityTier: this.qualitySelect.value as QualityTier });
+    });
+
     this.resumeButton.addEventListener('click', () => {
       callbacks.onResume();
     });
@@ -121,6 +139,7 @@ export class PauseMenu {
     this.volumeInput.value = String(pct);
     this.volumeValue.textContent = `${pct}%`;
     this.captionsInput.checked = settings.closedCaptions;
+    this.qualitySelect.value = settings.qualityTier;
   }
 
   public show(): void {

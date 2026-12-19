@@ -6,7 +6,9 @@ export type SectorId =
   | 'APT_4A'
   | 'LEG_A_NORTH'
   | 'LEG_B_WEST'
-  | 'LEG_B_EAST';
+  | 'APT_4C'
+  | 'LEG_B_EAST'
+  | 'APT_4D';
 
 export type DirectorDirective =
   | 'STALK_ADJACENT'
@@ -64,17 +66,29 @@ const SECTORS: Record<SectorId, SectorDef> = {
   LEG_B_WEST: {
     id: 'LEG_B_WEST',
     center: { x: 4.5, z: -14.8 },
-    adjacent: ['LEG_A_NORTH', 'LEG_B_EAST'],
+    adjacent: ['LEG_A_NORTH', 'APT_4C', 'LEG_B_EAST'],
+  },
+  APT_4C: {
+    id: 'APT_4C',
+    center: { x: 5.2, z: -12.4 },
+    adjacent: ['LEG_B_WEST', 'LEG_B_EAST'],
   },
   LEG_B_EAST: {
     id: 'LEG_B_EAST',
     center: { x: 10.8, z: -14.8 },
-    adjacent: ['LEG_B_WEST'],
+    adjacent: ['LEG_B_WEST', 'APT_4C', 'APT_4D'],
+  },
+  APT_4D: {
+    id: 'APT_4D',
+    center: { x: 15.2, z: -14.8 },
+    adjacent: ['LEG_B_EAST'],
   },
 };
 
 function classifySector(pos: GridPoint): SectorId {
   if (pos.x < -1.3 && pos.z > -9.2 && pos.z < -4.0) return 'APT_4A';
+  if (pos.x > 13.3) return 'APT_4D';
+  if (pos.x >= 3.2 && pos.x <= 7.6 && pos.z > -13.5 && pos.z < -10.8) return 'APT_4C';
   if (pos.z >= -0.3) return 'STAIRWELL';
   if (pos.z >= -9.0 && pos.x <= 1.5) return 'LEG_A_SOUTH';
   if (pos.x <= 1.5) return 'LEG_A_NORTH';

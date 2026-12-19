@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+import type { LoadedAssets } from '../render/AssetLoader';
 import { createBrutalistConcretePair, createLinoleumFloorPair } from '../render/ProceduralTextures';
 
 export interface RoomCollider {
@@ -37,6 +38,7 @@ export class BasementBooth {
   private readonly overheadLight: THREE.SpotLight;
   private readonly colliders: RoomCollider[] = [];
 
+  private readonly doorGroup: THREE.Group;
   private readonly reelLeft: THREE.Mesh;
   private readonly reelRight: THREE.Mesh;
   private readonly tapeDeckLedMat: THREE.MeshStandardMaterial;
@@ -45,11 +47,12 @@ export class BasementBooth {
 
   private crtState: CrtState = 'baseline';
   private tapeDeckActive = false;
+  private betrayalMode = false;
   private lastCrtDraw = -1;
   private lastElapsed = 0;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
-  constructor() {
+  constructor(assets?: LoadedAssets) {
     this.group.name = 'basement_telemetry_booth';
 
     // CRT canvas texture (512x384 amber monochrome terminal)
@@ -94,19 +97,27 @@ export class BasementBooth {
       stairwellBackingTex,
     } = this.createProceduralTextures();
 
+    const dirtyConcrete = assets?.textures.dirty_concrete;
+    const roughConcrete = assets?.textures.rough_concrete;
+    const rustyMetal = assets?.textures.rusty_metal_02;
+
     // Materials (shared to keep draw calls low and consistent)
     const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x5c6268,
-      map: wallDiffuse,
-      bumpMap: wallBump,
+      color: dirtyConcrete ? 0x7c8288 : 0x5c6268,
+      map: dirtyConcrete?.map ?? wallDiffuse,
+      normalMap: dirtyConcrete?.normalMap ?? null,
+      roughnessMap: dirtyConcrete?.roughnessMap ?? null,
+      bumpMap: dirtyConcrete ? null : wallBump,
       bumpScale: 0.028,
       roughness: 0.92,
       metalness: 0.04,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x45494e,
-      map: floorDiffuse,
-      bumpMap: floorBump,
+      color: roughConcrete ? 0x62666b : 0x45494e,
+      map: roughConcrete?.map ?? floorDiffuse,
+      normalMap: roughConcrete?.normalMap ?? null,
+      roughnessMap: roughConcrete?.roughnessMap ?? null,
+      bumpMap: roughConcrete ? null : floorBump,
       bumpScale: 0.022,
       roughness: 0.86,
       metalness: 0.07,
@@ -127,7 +138,10 @@ export class BasementBooth {
       metalness: 0.05,
     });
     const steelMat = new THREE.MeshStandardMaterial({
-      color: 0x2b3036,
+      color: rustyMetal ? 0x5b6066 : 0x2b3036,
+      map: rustyMetal?.map ?? null,
+      normalMap: rustyMetal?.normalMap ?? null,
+      roughnessMap: rustyMetal?.roughnessMap ?? null,
       roughness: 0.48,
       metalness: 0.65,
     });
@@ -344,14 +358,21 @@ export class BasementBooth {
     tapeDeckGroup.position.set(deckX, deskH, deckZ);
     tapeDeckGroup.rotation.y = -0.14;
 
-    const deckGeos: THREE.BufferGeometry[] = [];
-    pushBox(deckGeos, 0.34, 0.085, 0.24, 0, 0.0425, 0);          // chassis
-    pushBox(deckGeos, 0.31, 0.012, 0.21, 0, 0.091, 0);           // top plate
-    pushBox(deckGeos, 0.045, 0.018, 0.022, -0.09, 0.094, 0.085); // play/rec key
-    pushBox(deckGeos, 0.045, 0.016, 0.022, -0.035, 0.093, 0.085);// stop key
-    pushBox(deckGeos, 0.045, 0.016, 0.022, 0.02, 0.093, 0.085);  // rew key
-    pushBox(deckGeos, 0.18, 0.006, 0.008, 0, 0.098, 0.055);     // tape head bridge
-    tapeDeckGroup.add(buildMerged('tape_deck_chassis', deckGeos, steelMat, true, true));
+    const heroTapeDeck = assets?.models.tape_deck;
+    if (heroTapeDeck) {
+      const deckClone = heroTapeDeck.clone();
+      deckClone.scale.setScalar(0.82);
+      tapeDeckGroup.add(deckClone);
+    } else {
+      const deckGeos: THREE.BufferGeometry[] = [];
+      pushBox(deckGeos, 0.34, 0.085, 0.24, 0, 0.0425, 0);          // chassis
+      pushBox(deckGeos, 0.31, 0.012, 0.21, 0, 0.091, 0);           // top plate
+      pushBox(deckGeos, 0.045, 0.018, 0.022, -0.09, 0.094, 0.085); // play/rec key
+      pushBox(deckGeos, 0.045, 0.016, 0.022, -0.035, 0.093, 0.085);// stop key
+      pushBox(deckGeos, 0.045, 0.016, 0.022, 0.02, 0.093, 0.085);  // rew key
+      pushBox(deckGeos, 0.18, 0.006, 0.008, 0, 0.098, 0.055);     // tape head bridge
+      tapeDeckGroup.add(buildMerged('tape_deck_chassis', deckGeos, steelMat, true, true));
+    }
 
     const buildReel = (name: string, rx: number): THREE.Mesh => {
       const parts: THREE.BufferGeometry[] = [];
@@ -396,6 +417,7 @@ export class BasementBooth {
     const doorW = 0.94;
     const doorH = 2.1;
     const doorGroup = new THREE.Group();
+    this.doorGroup = doorGroup;
     doorGroup.name = 'stairwell_door';
     doorGroup.position.set(hw, 0, doorZ);
     this.doorWorldPos.set(hw, 1.48, doorZ);
@@ -518,6 +540,20 @@ export class BasementBooth {
     }
   }
 
+  /**
+   * 04:00 Safe-Room Betrayal: stairwell door stands ajar and booth lights dim.
+   */
+  public setBetrayalState(active: boolean): void {
+    this.betrayalMode = active;
+    if (active) {
+      this.doorGroup.rotation.y = 0.24;
+      this.doorGroup.position.x = this.width / 2 - 0.1;
+    } else {
+      this.doorGroup.rotation.y = 0;
+      this.doorGroup.position.x = this.width / 2;
+    }
+  }
+
   public update(elapsed: number): void {
     const dt = Math.max(0, elapsed - this.lastElapsed);
     this.lastElapsed = elapsed;
@@ -529,8 +565,10 @@ export class BasementBooth {
 
     // Low-frequency phosphor breath (<< 3 Hz, WCAG 2.3.1 compliant)
     const breath = 0.96 + Math.sin(elapsed * 1.4) * 0.04;
-    this.crtLight.intensity = 3.4 * breath;
-    this.overheadLight.intensity = 8.5 * (0.985 + Math.sin(elapsed * 0.7) * 0.015);
+    const dimScale = this.betrayalMode ? 0.28 : 1.0;
+    this.crtLight.intensity = 3.4 * breath * dimScale;
+    this.overheadLight.intensity =
+      8.5 * (0.985 + Math.sin(elapsed * 0.7) * 0.015) * (this.betrayalMode ? 0.16 : 1.0);
 
     // Throttle CRT CanvasTexture updates to <= 15 Hz (10 Hz active waveform, 4 Hz idle)
     const interval = this.crtState === 'baseline' ? 0.25 : 0.1;
