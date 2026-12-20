@@ -225,6 +225,15 @@ foreach ($item in $BigSoundBankAudio) {
     }
 }
 
+$VoAudioFiles = @(Get-ChildItem -Path $OutAudioDir -Filter 'vo_*.ogg' | Sort-Object Name)
+foreach ($f in $VoAudioFiles) {
+    $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $id = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+    $rel = "public/assets/audio/$($f.Name)"
+    $kb = [math]::Round($f.Length / 1KB, 1)
+    [void]$sb.AppendLine("| ``$id`` | Audio (Voice-Over) | Local SAPI5 / Custom WAV (`scripts/generate-vo.ps1`) | Original (Project) — Synthesized + Analog Tape DSP | Yes | ``$hash`` | $rel (mono Opus 48kbps, 48kHz, -16 LUFS, ${kb} KB) |")
+}
+
 foreach ($f in $CustomAudioFiles) {
     $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     $id = "custom_" + [System.IO.Path]::GetFileNameWithoutExtension($f.Name)

@@ -2,6 +2,8 @@ import type { NoiseEventType } from '../core/EventBus';
 import type { AudioEngine } from './AudioEngine';
 import type { SampleKey } from './SampleBank';
 
+export type FootstepSurface = 'linoleum' | 'concrete' | 'tile';
+
 export class ProceduralFoley {
   private readonly audio: AudioEngine;
   private noiseBuffer: AudioBuffer | null = null;
@@ -12,6 +14,7 @@ export class ProceduralFoley {
   private relayOscB: OscillatorNode | null = null;
   private relayGain: GainNode | null = null;
   private lastCrankAt = 0;
+  private footstepSurface: FootstepSurface = 'concrete';
 
   constructor(audio: AudioEngine) {
     this.audio = audio;
@@ -476,11 +479,120 @@ export class ProceduralFoley {
     clunk.stop(now + 0.11);
   }
 
-  /** Procedural concrete/linoleum footstep synced to stride cadence */
-  public playFootstep(mode: 'crouch' | 'walk' | 'sprint', target?: AudioNode | null): void {
+  public setFootstepSurface(surface: FootstepSurface): void {
+    this.footstepSurface = surface;
+  }
+
+  /**
+   * Plays a decoded narrative voice-over clip through `voiceBus` (or spatial `target`)
+   * and triggers smooth ambience ducking. Returns playback duration in seconds (0 if unavailable).
+   */
+  public playVoiceClip(key: SampleKey, target?: AudioNode | null): number {
+    const ctx = this.audio.getContext();
+    const dest = this.resolveTarget(target, 'voice');
+    const buffer = this.audio.getSample(key);
+    if (!ctx || !dest || !buffer) return 0;
+
+    const duration = buffer.duration;
+    const played = this.playSampleSlice(key, dest, {
+      duration,
+      gain: 0.92,
+      fadeIn: 0.015,
+      fadeOut: 0.08,
+    });
+    if (!played) return 0;
+
+    this.audio.duckAmbienceForVoice(duration);
+    return duration;
+  }
+
+  /** Subtle mechanical UI click on `sfxBus` for menus and buttons */
+  public playUiClick(): void {
+    const ctx = this.audio.getContext();
+    const dest = this.resolveTarget(null, 'sfx');
+    if (!ctx || !dest) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1150, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.018);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.024);
+
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.03);
+  }
+
+  /** Subtle dry paper rustle on `sfxBus` for opening/closing diegetic documents */
+  public playPaperRustle(): void {
+    const ctx = this.audio.getContext();
+    const dest = this.resolveTarget(null, 'sfx');
+    if (!ctx || !dest) return;
+
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, now);
+    bp.frequency.exponentialRampToValueAtTime(2650, now + 0.14);
+    bp.Q.value = 1.1;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.13, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(dest);
+    src.start(now, Math.random() * 1.5);
+    src.stop(now + 0.2);
+  }
+
+  /** Procedural concrete/linoleum/tile footstep synced to stride cadence */
+  public playPlayerFootstep(
+    mode: 'crouch' | 'walk' | 'sprint',
+    target?: AudioNode | null,
+    surface?: FootstepSurface,
+  ): void {
+    this.playFootstep(mode, target, surface);
+  }
+
+  /** Procedural concrete/linoleum/tile footstep synced to stride cadence */
+  public playFootstep(
+    mode: 'crouch' | 'walk' | 'sprint',
+    target?: AudioNode | null,
+    surface?: FootstepSurface,
+  ): void {
     const ctx = this.audio.getContext();
     const dest = this.resolveTarget(target);
     if (!ctx || !dest) return;
+
+    const activeSurface = surface ?? this.footstepSurface;
+    let outNode: AudioNode = dest;
+    if (activeSurface === 'linoleum') {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1350;
+      lp.Q.value = 0.7;
+      lp.connect(dest);
+      outNode = lp;
+    } else if (activeSurface === 'tile') {
+      const hs = ctx.createBiquadFilter();
+      hs.type = 'highshelf';
+      hs.frequency.value = 2200;
+      hs.gain.value = 4.5;
+      hs.connect(dest);
+      outNode = hs;
+    }
 
     const footBuf = this.audio.getSample('footsteps_concrete');
     if (footBuf) {
@@ -490,7 +602,7 @@ export class ProceduralFoley {
       const playbackRate = 0.94 + Math.random() * 0.12; // ±6% jitter
       const gain = mode === 'sprint' ? 0.52 : mode === 'walk' ? 0.28 : 0.12;
       if (
-        this.playSampleSlice('footsteps_concrete', dest, {
+        this.playSampleSlice('footsteps_concrete', outNode, {
           offset,
           duration: sliceDur,
           gain,
@@ -517,7 +629,7 @@ export class ProceduralFoley {
     thudGain.gain.linearRampToValueAtTime(vol, now + 0.004);
     thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
     osc.connect(thudGain);
-    thudGain.connect(dest);
+    thudGain.connect(outNode);
     osc.start(now);
     osc.stop(now + 0.09);
 
@@ -534,7 +646,7 @@ export class ProceduralFoley {
     scuffGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
     scuff.connect(bp);
     bp.connect(scuffGain);
-    scuffGain.connect(dest);
+    scuffGain.connect(outNode);
     scuff.start(now);
     scuff.stop(now + 0.085);
   }

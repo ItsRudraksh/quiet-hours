@@ -16,6 +16,7 @@ export interface SpatialSource {
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private ambienceBus: GainNode | null = null;
+  private ambienceDuckGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private voiceBus: GainNode | null = null;
   private mixBus: GainNode | null = null;
@@ -72,7 +73,10 @@ export class AudioEngine {
 
       const ambienceBus = ctx.createGain();
       ambienceBus.gain.value = this.ambienceVolume;
-      ambienceBus.connect(mixBus);
+      const ambienceDuckGain = ctx.createGain();
+      ambienceDuckGain.gain.value = 1.0;
+      ambienceBus.connect(ambienceDuckGain);
+      ambienceDuckGain.connect(mixBus);
 
       const sfxBus = ctx.createGain();
       sfxBus.gain.value = this.sfxVolume;
@@ -105,6 +109,7 @@ export class AudioEngine {
       convolverReturn.connect(mixBus);
 
       this.ambienceBus = ambienceBus;
+      this.ambienceDuckGain = ambienceDuckGain;
       this.sfxBus = sfxBus;
       this.voiceBus = voiceBus;
       this.mixBus = mixBus;
@@ -178,6 +183,25 @@ export class AudioEngine {
     if (this.ctx && this.voiceBus) {
       this.voiceBus.gain.setTargetAtTime(this.voiceVolume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  /**
+   * Smoothly ducks `ambienceBus` by ~-6 dB (0.5x of current ambienceVolume) for `durationSec`
+   * during voice-over playback, then releases over 0.35s without clicks.
+   */
+  public duckAmbienceForVoice(durationSec: number): void {
+    if (!this.ctx || !this.ambienceDuckGain || durationSec <= 0) return;
+    const now = this.ctx.currentTime;
+    const g = this.ambienceDuckGain.gain;
+    const attack = 0.08;
+    const release = 0.35;
+    const holdEnd = now + attack + durationSec;
+
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0.5, now + attack);
+    g.setValueAtTime(0.5, holdEnd);
+    g.linearRampToValueAtTime(1.0, holdEnd + release);
   }
 
   public setDreadGainDb(db: number, rampSeconds = 0.03): void {
@@ -480,6 +504,8 @@ export class AudioEngine {
     this.convolver?.disconnect();
     this.convolverReturn?.disconnect();
     this.ambienceBus?.disconnect();
+    this.ambienceDuckGain?.disconnect();
+    this.ambienceDuckGain = null;
     this.sfxBus?.disconnect();
     this.voiceBus?.disconnect();
     this.mixBus?.disconnect();

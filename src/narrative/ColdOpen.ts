@@ -100,9 +100,10 @@ export class ColdOpen {
 
     this.foley.playTapeDeckClunk(this.deckSource?.input);
     this.foley.startReelMotorWhirr(this.deckSource?.input);
+    const voDur = this.foley.playVoiceClip('vo_checkin', this.deckSource?.input);
     this.captions.showCaption(
       '[TAPE DECK] "Operator 04. Floor four relays online. Building empty."',
-      5.0,
+      Math.max(5.0, voDur),
     );
   }
 

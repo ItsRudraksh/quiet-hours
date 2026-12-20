@@ -8,7 +8,12 @@ export type SampleKey =
   | 'door_knock_metal'
   | 'tape_deck_play'
   | 'tape_rewind_voice'
-  | 'stalker_breathing';
+  | 'stalker_breathing'
+  | 'vo_checkin'
+  | 'vo_tape1'
+  | 'vo_tape2'
+  | 'vo_tape3_betrayal'
+  | 'vo_911_plea';
 
 const SAMPLE_KEYS: readonly SampleKey[] = [
   'rain_concrete',
@@ -19,6 +24,11 @@ const SAMPLE_KEYS: readonly SampleKey[] = [
   'tape_deck_play',
   'tape_rewind_voice',
   'stalker_breathing',
+  'vo_checkin',
+  'vo_tape1',
+  'vo_tape2',
+  'vo_tape3_betrayal',
+  'vo_911_plea',
 ];
 
 export class SampleBank {

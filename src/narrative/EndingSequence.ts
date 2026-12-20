@@ -94,6 +94,7 @@ export class EndingSequence {
       'cursor: pointer',
     ].join(';');
     returnBtn.addEventListener('click', () => {
+      this.foley.playUiClick();
       window.location.reload();
     });
 
@@ -137,9 +138,10 @@ export class EndingSequence {
     // Play the muffled 911 plea from 4B six months ago while stamping
     if (prev < 1.2 && this.timerSec >= 1.2) {
       this.foley.playDoorTap();
+      const voDur = this.foley.playVoiceClip('vo_911_plea');
       this.captions.showCaption(
         '[UN-STATIC TAPE — 6 MONTHS AGO] "...911? I\'m in 4B, they sealed the corridor, please—"',
-        3.2,
+        Math.max(3.2, voDur),
       );
     }
 

@@ -129,6 +129,7 @@ async function bootstrap(): Promise<void> {
   const shiftProgression = new ShiftProgression(appRoot);
   const audioEngine = new AudioEngine();
   const foley = new ProceduralFoley(audioEngine);
+  foley.setFootstepSurface('linoleum');
   const decoyChime = new DecoyChimeManager(audioEngine, foley);
   corridor.group.add(decoyChime.group);
   const coldOpen = new ColdOpen(booth, audioEngine, foley, captions);
@@ -259,6 +260,7 @@ async function bootstrap(): Promise<void> {
 
   const enterCorridor = (overridePhase?: ShiftPhase): void => {
     activeZone = 'corridor';
+    foley.setFootstepSurface('concrete');
     catching = false;
     caught = false;
     catchDragSec = 0;
@@ -307,6 +309,7 @@ async function bootstrap(): Promise<void> {
 
   const enterBetrayalBooth = (): void => {
     activeZone = 'booth';
+    foley.setFootstepSurface('linoleum');
     catching = false;
     caught = false;
     booth.group.visible = true;
@@ -331,14 +334,16 @@ async function bootstrap(): Promise<void> {
     player.applyCameraTransform(gameRenderer.camera, 0);
     foley.playTapeDeckClunk();
     foley.startReelMotorWhirr();
+    const betrayalDur = foley.playVoiceClip('vo_tape3_betrayal');
     captions.showCaption(
       '[TAPE LOG #3 — 6 MONTHS AGO] "Unit 4B intercom — false alarm. Muting channel."',
-      5.5,
+      Math.max(5.5, betrayalDur),
     );
   };
 
   const enterDawnLobby = (): void => {
     activeZone = 'lobby';
+    foley.setFootstepSurface('tile');
     catching = false;
     caught = false;
     booth.group.visible = false;
@@ -448,6 +453,7 @@ async function bootstrap(): Promise<void> {
       if (motionVignetteEl) motionVignetteEl.style.opacity = '0';
       if (menaceTintEl) menaceTintEl.style.opacity = '0';
       if (shiftStarted && !shiftManager.isFailed() && !caught && !catching) {
+        foley.playUiClick();
         pauseMenu.show();
       }
     } else {
@@ -505,10 +511,12 @@ async function bootstrap(): Promise<void> {
   pauseMenu = new PauseMenu(appRoot, currentSettings, {
     onSettingsChange: handleSettingsChange,
     onResume: () => {
+      foley.playUiClick();
       setPaused(false);
       requestLockSafe();
     },
     onExportTelemetry: () => {
+      foley.playUiClick();
       const json = telemetryStore.exportJson();
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -573,6 +581,7 @@ async function bootstrap(): Promise<void> {
 
   const triggerInteractPress = (): void => {
     if (documentOverlay.isOpen()) {
+      foley.playPaperRustle();
       documentOverlay.close();
       return;
     }
@@ -602,18 +611,21 @@ async function bootstrap(): Promise<void> {
       if (storyObj) {
         if (storyObj.id === 'eviction_notice' || storyObj.id === 'compliance_binder') {
           keys.clear();
+          foley.playPaperRustle();
           documentOverlay.open(storyObj.id);
         } else if (storyObj.id === 'tape_log_1') {
           foley.playTapeDeckClunk();
+          const voDur = foley.playVoiceClip('vo_tape1');
           captions.showCaption(
             '[TAPE LOG #1 — PRIOR DISPATCHER] "Buzzer 4B won\'t stop ringing. Building\'s supposed to be empty."',
-            5.0,
+            Math.max(5.0, voDur),
           );
         } else if (storyObj.id === 'tape_log_2') {
           foley.playTapeDeckClunk();
+          const voDur = foley.playVoiceClip('vo_tape2');
           captions.showCaption(
             '[TAPE LOG #2] "Why are we tuning relays inside a kid\'s room? These aren\'t structural sensors."',
-            5.0,
+            Math.max(5.0, voDur),
           );
         }
       }
@@ -640,6 +652,7 @@ async function bootstrap(): Promise<void> {
 
     if (documentOverlay.isOpen()) {
       if (event.code === 'Escape' || event.code === binds.interact || event.code === 'KeyE') {
+        foley.playPaperRustle();
         documentOverlay.close();
       }
       return;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quiet-hours-v5';
+const CACHE_NAME = 'quiet-hours-v6';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -23,6 +23,11 @@ const PRECACHE_URLS = [
   './assets/audio/tape_deck_play.ogg',
   './assets/audio/tape_rewind_voice.ogg',
   './assets/audio/stalker_breathing.ogg',
+  './assets/audio/vo_checkin.ogg',
+  './assets/audio/vo_tape1.ogg',
+  './assets/audio/vo_tape2.ogg',
+  './assets/audio/vo_tape3_betrayal.ogg',
+  './assets/audio/vo_911_plea.ogg',
 ];
 
 self.addEventListener('install', (event) => {
