@@ -16,6 +16,11 @@ export class StalkerVisual {
   private readonly leftLegPivot = new THREE.Group();
   private readonly rightLegPivot = new THREE.Group();
 
+  private glbRoot: THREE.Group | null = null;
+  private glbTorso: THREE.Object3D | null = null;
+  private glbHead: THREE.Object3D | null = null;
+  private glbHeadBaseRot = new THREE.Euler();
+
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private stridePhase = 0;
 
@@ -97,7 +102,59 @@ export class StalkerVisual {
     this.rightLegPivot.add(rightLeg);
   }
 
+  /**
+   * Mounts the Blender-authored `stalker_silhouette.glb` model, keeping the
+   * procedural rig as a graceful fallback if the GLB failed to load.
+   */
+  public attachModel(model: THREE.Group): void {
+    if (this.glbRoot) return;
+    this.torsoPivot.visible = false;
+    this.leftLegPivot.visible = false;
+    this.rightLegPivot.visible = false;
+
+    this.glbRoot = model;
+    this.glbTorso = model.getObjectByName('StalkerTorso') ?? null;
+    this.glbHead = model.getObjectByName('StalkerHead') ?? null;
+    if (this.glbHead) {
+      this.glbHead.rotation.set(0.12, -0.06, 0.24);
+      this.glbHeadBaseRot.copy(this.glbHead.rotation);
+    }
+    this.group.add(model);
+  }
+
   public update(dt: number, moveSpeed: number, elapsed: number, hunting: boolean): void {
+    if (this.glbRoot) {
+      if (moveSpeed > 0.08) {
+        this.stridePhase += dt * (moveSpeed * 2.25);
+        const bob = Math.abs(Math.sin(this.stridePhase * 0.5)) * 0.045;
+        this.glbRoot.position.y = -bob;
+        this.glbRoot.rotation.z = Math.sin(this.stridePhase) * 0.032;
+      } else {
+        const relax = Math.min(1, dt * 6);
+        this.glbRoot.position.y *= 1 - relax;
+        this.glbRoot.rotation.z *= 1 - relax;
+      }
+
+      if (this.glbTorso) {
+        const breath = Math.sin(elapsed * 1.55);
+        this.glbTorso.scale.set(
+          1 + breath * 0.018,
+          1 + breath * 0.012,
+          1 + breath * 0.022,
+        );
+      }
+
+      if (this.glbHead) {
+        const tilt = hunting
+          ? Math.sin(elapsed * 5.2) * 0.075
+          : Math.sin(elapsed * 0.95) * 0.04;
+        const nod = hunting ? Math.sin(elapsed * 3.4) * 0.05 : 0;
+        this.glbHead.rotation.z = this.glbHeadBaseRot.z + tilt;
+        this.glbHead.rotation.x = this.glbHeadBaseRot.x + nod;
+      }
+      return;
+    }
+
     if (moveSpeed > 0.08) {
       this.stridePhase += dt * (moveSpeed * 2.25);
       const swing = Math.sin(this.stridePhase);

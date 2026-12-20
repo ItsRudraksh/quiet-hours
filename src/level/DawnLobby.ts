@@ -20,6 +20,9 @@ export class DawnLobby {
   private readonly clipboardCanvas: HTMLCanvasElement;
   private readonly clipboardCtx: CanvasRenderingContext2D;
   private readonly clipboardTex: THREE.CanvasTexture;
+  private readonly rainPosAttr: THREE.BufferAttribute;
+  private readonly rainSpeeds: Float32Array;
+  private readonly rainCount = 220;
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
   constructor(assets?: LoadedAssets) {
@@ -270,6 +273,40 @@ export class DawnLobby {
     const dawnWash = new THREE.DirectionalLight(0xc8d0d8, 1.25);
     dawnWash.position.set(0, 2.8, -5.5);
     this.group.add(dawnWash);
+
+    // Single-draw-call exterior rain streaks outside the north glass entrance doors (z < -hd - 0.3)
+    const rainPositions = new Float32Array(this.rainCount * 3);
+    this.rainSpeeds = new Float32Array(this.rainCount);
+    let rainSeed = 0x9e3779b9;
+    const rainRand = (): number => {
+      rainSeed = (rainSeed * 1664525 + 1013904223) >>> 0;
+      return rainSeed / 4294967296;
+    };
+    for (let i = 0; i < this.rainCount; i += 1) {
+      const idx = i * 3;
+      rainPositions[idx] = -3.4 + rainRand() * 6.8;
+      rainPositions[idx + 1] = 0.05 + rainRand() * 4.15;
+      rainPositions[idx + 2] = -hd - 0.35 - rainRand() * 4.6;
+      this.rainSpeeds[i] = 4.8 + rainRand() * 2.8;
+    }
+
+    const rainGeo = new THREE.BufferGeometry();
+    this.rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
+    rainGeo.setAttribute('position', this.rainPosAttr);
+    const rainMat = new THREE.PointsMaterial({
+      color: 0xb6c2cc,
+      size: 0.032,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const rainPoints = new THREE.Points(rainGeo, rainMat);
+    rainPoints.name = 'lobby_exterior_rain';
+    rainPoints.userData.optionalVfx = true;
+    rainPoints.frustumCulled = false;
+    this.group.add(rainPoints);
+    this.disposables.push(rainGeo, rainMat);
   }
 
   private createRainStreakedGlassTexture(): THREE.CanvasTexture {
@@ -353,6 +390,23 @@ export class DawnLobby {
       ctx.restore();
     }
     this.clipboardTex.needsUpdate = true;
+  }
+
+  public update(dt: number): void {
+    const arr = this.rainPosAttr.array as Float32Array;
+    const step = Math.min(0.05, Math.max(0, dt));
+    for (let i = 0; i < this.rainCount; i += 1) {
+      const idx = i * 3;
+      arr[idx] += 0.35 * step;
+      arr[idx + 1] -= this.rainSpeeds[i] * step;
+      if (arr[idx + 1] < 0.04) {
+        arr[idx + 1] = 4.2;
+      }
+      if (arr[idx] > 3.4) {
+        arr[idx] = -3.4;
+      }
+    }
+    this.rainPosAttr.needsUpdate = true;
   }
 
   public dispose(): void {

@@ -118,6 +118,17 @@ export class QualityManager {
       if (obj.userData && obj.userData.optionalFillLight === true) {
         obj.visible = !preset.minimalLights;
       }
+      if (obj.userData && obj.userData.optionalVfx === true) {
+        obj.visible = preset.tier !== 'LOW';
+      }
     });
+
+    if (typeof document !== 'undefined') {
+      const postFxEl = document.getElementById('qh-postfx-overlay');
+      if (postFxEl) {
+        postFxEl.hidden = preset.tier === 'LOW';
+        postFxEl.dataset.tier = preset.tier;
+      }
+    }
   }
 }

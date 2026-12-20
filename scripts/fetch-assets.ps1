@@ -82,7 +82,7 @@ if ($texBytes -gt 2MB) {
 
 # 2. Generate Hero GLB Props via Blender 5.1.1 + Optimize with gltf-transform
 $BlenderScript = Join-Path $RepoRoot 'tools\blender\generate_hero_props.py'
-$PropNames = @('tape_deck.glb', 'relay_box.glb', 'dynamo_flashlight.glb')
+$PropNames = @('tape_deck.glb', 'relay_box.glb', 'dynamo_flashlight.glb', 'stalker_silhouette.glb')
 
 $needsBlender = $false
 foreach ($prop in $PropNames) {
@@ -106,10 +106,14 @@ foreach ($prop in $PropNames) {
     $outGlb = Join-Path $OutModelDir $prop
     if (-not (Test-Path $outGlb) -or (Get-Item $outGlb).Length -eq 0) {
         Write-Log "Optimizing $prop via gltf-transform optimize..."
+        $extraArgs = @('--compress', 'meshopt', '--texture-compress', 'webp')
+        if ($prop -eq 'stalker_silhouette.glb') {
+            $extraArgs += @('--join', 'false')
+        }
         if ($gltfTransformCmd) {
-            & gltf-transform optimize $rawGlb $outGlb --compress meshopt --texture-compress webp
+            & gltf-transform optimize $rawGlb $outGlb @extraArgs
         } else {
-            & npx --yes @gltf-transform/cli optimize $rawGlb $outGlb --compress meshopt --texture-compress webp
+            & npx --yes @gltf-transform/cli optimize $rawGlb $outGlb @extraArgs
         }
         if ($LASTEXITCODE -ne 0) { throw "gltf-transform failed on $prop" }
     } else {

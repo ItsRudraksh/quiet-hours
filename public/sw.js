@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quiet-hours-v6';
+const CACHE_NAME = 'quiet-hours-v7';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const PRECACHE_URLS = [
   './assets/models/tape_deck.glb',
   './assets/models/relay_box.glb',
   './assets/models/dynamo_flashlight.glb',
+  './assets/models/stalker_silhouette.glb',
   './assets/audio/rain_concrete.ogg',
   './assets/audio/footsteps_concrete.ogg',
   './assets/audio/door_creak_handle.ogg',

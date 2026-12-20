@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 export type PbrTextureId = 'dirty_concrete' | 'rough_concrete' | 'rusty_metal_02';
-export type HeroModelId = 'tape_deck' | 'relay_box' | 'dynamo_flashlight';
+export type HeroModelId = 'tape_deck' | 'relay_box' | 'dynamo_flashlight' | 'stalker_silhouette';
 
 export interface PbrMaterialMaps {
   map: THREE.Texture;
@@ -35,7 +35,12 @@ export class AssetLoader {
 
   public async loadAll(): Promise<LoadedAssets> {
     const textureIds: PbrTextureId[] = ['dirty_concrete', 'rough_concrete', 'rusty_metal_02'];
-    const modelIds: HeroModelId[] = ['tape_deck', 'relay_box', 'dynamo_flashlight'];
+    const modelIds: HeroModelId[] = [
+      'tape_deck',
+      'relay_box',
+      'dynamo_flashlight',
+      'stalker_silhouette',
+    ];
 
     const [texResults, modelResults] = await Promise.all([
       Promise.all(textureIds.map(async (id) => [id, await this.loadPbrSet(id)] as const)),

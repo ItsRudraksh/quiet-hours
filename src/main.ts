@@ -215,6 +215,9 @@ async function bootstrap(): Promise<void> {
     foley.playSubBassImpact();
     telemetryStore.recordDeath(player.position.x, player.position.z, 'stalker');
   });
+  if (loadedAssets.models.stalker_silhouette) {
+    stalker.visual.attachModel(loadedAssets.models.stalker_silhouette);
+  }
   corridor.group.add(stalker.visual.group);
   corridor.emitters.push(stalker.stalkerEmitter, stalker.mimicEmitter);
 
@@ -260,6 +263,7 @@ async function bootstrap(): Promise<void> {
 
   const enterCorridor = (overridePhase?: ShiftPhase): void => {
     activeZone = 'corridor';
+    audioEngine.setReverbZone('corridor');
     foley.setFootstepSurface('concrete');
     catching = false;
     caught = false;
@@ -309,6 +313,7 @@ async function bootstrap(): Promise<void> {
 
   const enterBetrayalBooth = (): void => {
     activeZone = 'booth';
+    audioEngine.setReverbZone('booth');
     foley.setFootstepSurface('linoleum');
     catching = false;
     caught = false;
@@ -343,6 +348,7 @@ async function bootstrap(): Promise<void> {
 
   const enterDawnLobby = (): void => {
     activeZone = 'lobby';
+    audioEngine.setReverbZone('lobby');
     foley.setFootstepSurface('tile');
     catching = false;
     caught = false;
@@ -369,6 +375,7 @@ async function bootstrap(): Promise<void> {
 
   const resetToColdOpen = (): void => {
     activeZone = 'booth';
+    audioEngine.setReverbZone('booth');
     catching = false;
     caught = false;
     doorUnlocked = false;
@@ -1281,10 +1288,11 @@ async function bootstrap(): Promise<void> {
       booth.update(elapsed);
     } else if (activeZone === 'lobby') {
       captions.update(dt);
+      dawnLobby.update(dt);
     } else {
       captions.update(dt);
       shiftManager.update(dt, isPaused);
-      corridor.update(elapsed);
+      corridor.update(elapsed, dt);
     }
 
     if (!isPaused) {

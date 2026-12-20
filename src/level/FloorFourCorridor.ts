@@ -70,6 +70,9 @@ export class FloorFourCorridor {
   }> = [];
   private readonly ambientLight: THREE.HemisphereLight;
   private emergencyMode = false;
+  private readonly dustPosAttr: THREE.BufferAttribute;
+  private readonly dustDrift: Float32Array;
+  private readonly dustCount = 180;
 
   constructor(assets?: LoadedAssets) {
     this.group.name = 'floor_four_corridor';
@@ -627,6 +630,49 @@ export class FloorFourCorridor {
         rate,
       });
     }
+
+    // Single-draw-call atmospheric dust motes drifting through Leg A & Leg B
+    const dustPositions = new Float32Array(this.dustCount * 3);
+    this.dustDrift = new Float32Array(this.dustCount * 3);
+    let dustSeed = 0x243f6a88;
+    const dustRand = (): number => {
+      dustSeed = (dustSeed * 1664525 + 1013904223) >>> 0;
+      return dustSeed / 4294967296;
+    };
+    for (let i = 0; i < this.dustCount; i += 1) {
+      const idx = i * 3;
+      const inLegB = i >= 105;
+      if (inLegB) {
+        dustPositions[idx] = 1.2 + dustRand() * 11.8;
+        dustPositions[idx + 1] = 0.25 + dustRand() * 2.25;
+        dustPositions[idx + 2] = -15.8 + dustRand() * 2.0;
+      } else {
+        dustPositions[idx] = -1.05 + dustRand() * 2.1;
+        dustPositions[idx + 1] = 0.25 + dustRand() * 2.25;
+        dustPositions[idx + 2] = -15.8 + dustRand() * 18.0;
+      }
+      this.dustDrift[idx] = (dustRand() - 0.5) * 0.035;
+      this.dustDrift[idx + 1] = (dustRand() - 0.5) * 0.022;
+      this.dustDrift[idx + 2] = (dustRand() - 0.5) * 0.035;
+    }
+
+    const dustGeo = new THREE.BufferGeometry();
+    this.dustPosAttr = new THREE.BufferAttribute(dustPositions, 3);
+    dustGeo.setAttribute('position', this.dustPosAttr);
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xc2b298,
+      size: 0.026,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const dustPoints = new THREE.Points(dustGeo, dustMat);
+    dustPoints.name = 'corridor_dust_motes';
+    dustPoints.userData.optionalVfx = true;
+    dustPoints.frustumCulled = false;
+    this.group.add(dustPoints);
+    this.disposables.push(dustGeo, dustMat);
   }
 
   public getRelayById(id: RelayId): AcousticRelay | undefined {
@@ -713,7 +759,33 @@ export class FloorFourCorridor {
     }
   }
 
-  public update(elapsed: number): void {
+  public update(elapsed: number, dt = 0.016): void {
+    // Gentle zero-allocation dust drift
+    const arr = this.dustPosAttr.array as Float32Array;
+    const step = Math.min(0.05, Math.max(0, dt));
+    for (let i = 0; i < this.dustCount; i += 1) {
+      const idx = i * 3;
+      arr[idx] += this.dustDrift[idx] * step;
+      arr[idx + 1] += (this.dustDrift[idx + 1] + Math.sin(elapsed * 0.7 + i) * 0.008) * step;
+      arr[idx + 2] += this.dustDrift[idx + 2] * step;
+
+      if (arr[idx + 1] < 0.2) arr[idx + 1] = 2.45;
+      else if (arr[idx + 1] > 2.55) arr[idx + 1] = 0.25;
+
+      if (i >= 105) {
+        if (arr[idx] < 1.2) arr[idx] = 12.9;
+        else if (arr[idx] > 13.0) arr[idx] = 1.25;
+        if (arr[idx + 2] < -15.85) arr[idx + 2] = -13.8;
+        else if (arr[idx + 2] > -13.75) arr[idx + 2] = -15.8;
+      } else {
+        if (arr[idx] < -1.05) arr[idx] = 1.0;
+        else if (arr[idx] > 1.05) arr[idx] = -1.0;
+        if (arr[idx + 2] < -15.9) arr[idx + 2] = 2.1;
+        else if (arr[idx + 2] > 2.2) arr[idx + 2] = -15.8;
+      }
+    }
+    this.dustPosAttr.needsUpdate = true;
+
     // Smooth low-frequency sodium-vapor dimming (<= 2 Hz, WCAG 2.3.1 compliant)
     for (const s of this.sodiumLights) {
       if (this.emergencyMode) {

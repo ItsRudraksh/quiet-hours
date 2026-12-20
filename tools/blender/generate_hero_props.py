@@ -1,9 +1,10 @@
 """
 Headless Blender 5.1.1 hero prop generator for QUIET HOURS.
-Generates 3 crisp low-poly brutalist hero props in tools/raw_assets/models/:
+Generates 4 crisp low-poly brutalist hero assets in tools/raw_assets/models/:
   - tape_deck.glb
   - relay_box.glb
   - dynamo_flashlight.glb
+  - stalker_silhouette.glb
 
 Usage:
   blender --background --python tools/blender/generate_hero_props.py
@@ -162,10 +163,98 @@ def build_dynamo_flashlight():
     export_glb("dynamo_flashlight.glb")
 
 
+def join_meshes(name, objects, pivot=(0.0, 0.0, 0.0)):
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+    if len(objects) > 1:
+        bpy.ops.object.join()
+    joined = bpy.context.active_object
+    joined.name = name
+    bpy.context.scene.cursor.location = pivot
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR", center="MEDIAN")
+    return joined
+
+
+def build_stalker_silhouette():
+    clear_scene()
+    coat_mat = make_material(
+        "StalkerWetCoat",
+        (0.032, 0.036, 0.044),
+        metallic=0.06,
+        roughness=0.84,
+    )
+    skin_mat = make_material(
+        "StalkerMatteSkin",
+        (0.025, 0.027, 0.033),
+        metallic=0.04,
+        roughness=0.92,
+    )
+
+    torso_parts = []
+
+    # Gaunt elongated legs (total height ~1.98m; feet grounded at Z=0)
+    # Left leg (slightly bent forward)
+    torso_parts.append(add_cylinder("Leg_L_Lower", 0.046, 0.56, 8, (-0.11, 0.01, 0.28), coat_mat, rotation=(0.05, 0.0, 0.0)))
+    torso_parts.append(add_cylinder("Leg_L_Upper", 0.056, 0.54, 8, (-0.11, -0.01, 0.78), coat_mat, rotation=(-0.04, 0.0, 0.0)))
+    torso_parts.append(add_box("Foot_L", (0.09, 0.22, 0.06), (-0.11, -0.04, 0.03), coat_mat, bevel_width=0.004))
+
+    # Right leg (dragging slightly behind)
+    torso_parts.append(add_cylinder("Leg_R_Lower", 0.045, 0.56, 8, (0.11, 0.06, 0.28), coat_mat, rotation=(0.10, 0.0, 0.0)))
+    torso_parts.append(add_cylinder("Leg_R_Upper", 0.055, 0.54, 8, (0.11, 0.01, 0.78), coat_mat, rotation=(-0.06, 0.0, 0.0)))
+    torso_parts.append(add_box("Foot_R", (0.09, 0.22, 0.06), (0.11, 0.04, 0.03), coat_mat, bevel_width=0.004))
+
+    # Pelvis & ragged coat hem
+    torso_parts.append(add_box("Pelvis", (0.27, 0.17, 0.20), (0.0, 0.0, 1.06), coat_mat, bevel_width=0.008))
+    torso_parts.append(add_cylinder("CoatSkirt", 0.19, 0.42, 10, (0.0, 0.02, 0.92), coat_mat, rotation=(0.04, 0.0, 0.0)))
+
+    # Hunched narrow ribcage & asymmetric shoulders
+    torso_parts.append(add_box("Ribcage", (0.31, 0.18, 0.54), (0.0, -0.03, 1.38), coat_mat, rotation=(0.14, 0.0, 0.0), bevel_width=0.012))
+    torso_parts.append(add_box("Shoulders", (0.48, 0.19, 0.13), (0.0, -0.06, 1.61), coat_mat, rotation=(0.10, 0.0, -0.05), bevel_width=0.014))
+
+    # Elongated hanging arms (right arm longer for uncanny silhouette)
+    torso_parts.append(add_cylinder("Arm_L_Upper", 0.042, 0.46, 8, (-0.25, -0.05, 1.38), coat_mat, rotation=(0.08, 0.0, -0.05)))
+    torso_parts.append(add_cylinder("Arm_L_Lower", 0.034, 0.46, 8, (-0.27, -0.09, 0.95), skin_mat, rotation=(0.12, 0.0, 0.02)))
+    torso_parts.append(add_box("Hand_L", (0.045, 0.08, 0.14), (-0.27, -0.12, 0.67), skin_mat, bevel_width=0.004))
+
+    torso_parts.append(add_cylinder("Arm_R_Upper", 0.042, 0.50, 8, (0.25, -0.04, 1.34), coat_mat, rotation=(0.06, 0.0, 0.04)))
+    torso_parts.append(add_cylinder("Arm_R_Lower", 0.034, 0.52, 8, (0.27, -0.07, 0.87), skin_mat, rotation=(0.10, 0.0, -0.02)))
+    torso_parts.append(add_box("Hand_R", (0.045, 0.08, 0.16), (0.27, -0.10, 0.56), skin_mat, bevel_width=0.004))
+
+    join_meshes("StalkerTorso", torso_parts, pivot=(0.0, 0.0, 1.04))
+
+    # Separate StalkerHead mesh with origin at base of neck for runtime head-tilt
+    head_parts = []
+    head_parts.append(add_cylinder("Neck", 0.048, 0.18, 8, (0.0, -0.07, 1.71), skin_mat, rotation=(0.18, 0.0, 0.0)))
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.115, location=(0.0, -0.10, 1.86))
+    cranium = bpy.context.active_object
+    cranium.name = "Cranium"
+    cranium.scale = (0.86, 1.02, 1.24)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    cranium.data.materials.append(skin_mat)
+    head_parts.append(cranium)
+
+    # Subtle gaunt jaw / brow ridge (featureless, no eyes)
+    head_parts.append(add_box("Jaw", (0.11, 0.12, 0.12), (0.0, -0.11, 1.78), skin_mat, rotation=(0.10, 0.0, 0.0), bevel_width=0.01))
+
+    join_meshes("StalkerHead", head_parts, pivot=(0.0, -0.06, 1.65))
+
+    # Log triangle count
+    tri_count = 0
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH":
+            tri_count += sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    print(f"[generate_hero_props] stalker_silhouette triangles: {tri_count}")
+
+    export_glb("stalker_silhouette.glb")
+
+
 def main():
     build_tape_deck()
     build_relay_box()
     build_dynamo_flashlight()
+    build_stalker_silhouette()
 
 
 if __name__ == "__main__":

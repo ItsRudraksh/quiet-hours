@@ -3,6 +3,8 @@ import * as THREE from 'three/webgpu';
 import dreadWorkletUrl from './dread-worklet.ts?worker&url';
 import { SampleBank, type SampleKey } from './SampleBank';
 
+export type ReverbZone = 'booth' | 'corridor' | 'lobby';
+
 export interface SpatialSource {
   readonly input: AudioNode;
   readonly panner: PannerNode;
@@ -24,6 +26,8 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   private convolver: ConvolverNode | null = null;
   private convolverReturn: GainNode | null = null;
+  private reverbBuffers: Partial<Record<ReverbZone, AudioBuffer>> = {};
+  private currentReverbZone: ReverbZone = 'booth';
   private dreadNode: AudioWorkletNode | null = null;
   private readonly sampleBank = new SampleBank();
   private rainSource: AudioBufferSourceNode | null = null;
@@ -100,11 +104,17 @@ export class AudioEngine {
       limiter.connect(masterGain);
       masterGain.connect(ctx.destination);
 
-      // Shared cramped-concrete impulse response ConvolverNode
+      // Cache 3 zone-specific procedural impulse responses
+      this.reverbBuffers = {
+        booth: this.createZoneImpulseResponse(ctx, 'booth'),
+        corridor: this.createZoneImpulseResponse(ctx, 'corridor'),
+        lobby: this.createZoneImpulseResponse(ctx, 'lobby'),
+      };
+
       const convolver = ctx.createConvolver();
-      convolver.buffer = this.createConcreteImpulseResponse(ctx);
+      convolver.buffer = this.reverbBuffers[this.currentReverbZone] ?? this.reverbBuffers.booth ?? null;
       const convolverReturn = ctx.createGain();
-      convolverReturn.gain.value = 0.55;
+      convolverReturn.gain.value = this.getZoneReturnGain(this.currentReverbZone);
       convolver.connect(convolverReturn);
       convolverReturn.connect(mixBus);
 
@@ -415,14 +425,44 @@ export class AudioEngine {
     await this.workletLoading;
   }
 
-  private createConcreteImpulseResponse(ctx: AudioContext): AudioBuffer {
+  public setReverbZone(zone: ReverbZone): void {
+    this.currentReverbZone = zone;
+    if (!this.ctx || !this.convolver || !this.convolverReturn) return;
+    const buffer = this.reverbBuffers[zone];
+    if (buffer && this.convolver.buffer !== buffer) {
+      this.convolver.buffer = buffer;
+    }
+    this.convolverReturn.gain.setTargetAtTime(
+      this.getZoneReturnGain(zone),
+      this.ctx.currentTime,
+      0.04,
+    );
+  }
+
+  private getZoneReturnGain(zone: ReverbZone): number {
+    if (zone === 'corridor') return 0.62;
+    if (zone === 'lobby') return 0.48;
+    return 0.42;
+  }
+
+  private createZoneImpulseResponse(ctx: AudioContext, zone: ReverbZone): AudioBuffer {
     const sampleRate = ctx.sampleRate;
-    const duration = 0.65; // Cramped basement concrete booth tail
+    const duration = zone === 'corridor' ? 1.35 : zone === 'lobby' ? 0.85 : 0.35;
+    const decayRate = zone === 'corridor' ? 3.8 : zone === 'lobby' ? 5.6 : 12.5;
+    // Higher lpCoeff = warmer low-pass rolloff; lower lpCoeff = brighter high tail
+    const lpCoeff = zone === 'booth' ? 0.74 : zone === 'corridor' ? 0.48 : 0.32;
+    const tapTimes =
+      zone === 'corridor'
+        ? [0.014, 0.029, 0.047, 0.072, 0.105]
+        : zone === 'lobby'
+          ? [0.019, 0.036, 0.058, 0.088]
+          : [0.005, 0.011, 0.017, 0.024];
+
     const length = Math.floor(sampleRate * duration);
     const buffer = ctx.createBuffer(2, length, sampleRate);
 
-    // Deterministic PRNG for reproducible early reflections + diffuse concrete tail
-    let seed = 0x5f3759df;
+    let seed =
+      zone === 'corridor' ? 0x5f3759df : zone === 'lobby' ? 0x3a91c2b7 : 0x1e4b7a29;
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return (seed / 4294967296) * 2 - 1;
@@ -433,16 +473,14 @@ export class AudioEngine {
       let lp = 0;
       for (let i = 0; i < length; i += 1) {
         const t = i / sampleRate;
-        const decay = Math.exp(-t * 7.2);
-        // Darken tail via simple 1-pole low-pass
-        lp = lp * 0.62 + rand() * 0.38;
-        data[i] = lp * decay * 0.5;
+        const decay = Math.exp(-t * decayRate);
+        const sample = rand();
+        lp = lp * lpCoeff + sample * (1 - lpCoeff);
+        data[i] = lp * decay * 0.48;
       }
-      // Distinct early reflections for cramped 4m x 3.5m concrete walls
-      const tapTimes = [0.008, 0.014, 0.021, 0.031];
       for (let k = 0; k < tapTimes.length; k += 1) {
         const idx = Math.min(length - 1, Math.floor((tapTimes[k] + ch * 0.0015) * sampleRate));
-        data[idx] += (k % 2 === 0 ? 0.35 : -0.28) * Math.exp(-k * 0.45);
+        data[idx] += (k % 2 === 0 ? 0.34 : -0.27) * Math.exp(-k * 0.42);
       }
     }
 
