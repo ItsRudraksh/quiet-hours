@@ -18,6 +18,9 @@ tools/raw_assets/
 # Local agent runtime hooks & temporary tree dump
 .github/modernize/.runtime/
 tree.txt
+README_UPGRADE_PACK.txt
+recordings_backup/
+*.mp4
 
 # OS / Editor
 .DS_Store

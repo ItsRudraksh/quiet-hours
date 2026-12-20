@@ -69,6 +69,15 @@ async function bootstrap(): Promise<void> {
     throw new Error('Missing #app container.');
   }
 
+  const loaderEl = document.getElementById('qh-loader');
+  const loaderFillEl = document.getElementById('qh-loader-fill');
+  const loaderStatusEl = document.getElementById('qh-loader-status');
+  const setLoaderProgress = (pct: number, status: string): void => {
+    if (loaderFillEl) loaderFillEl.style.width = `${pct}%`;
+    if (loaderStatusEl) loaderStatusEl.textContent = status;
+  };
+  setLoaderProgress(20, 'INITIALIZING WEBGPU / WEBGL2 RENDERER...');
+
   const settingsStore = new SettingsStore();
   let currentSettings: PlayerSettings = await settingsStore.load();
   const telemetryStore = new TelemetryStore();
@@ -78,8 +87,10 @@ async function bootstrap(): Promise<void> {
   metaStore.applyPostEndingEffects();
 
   const gameRenderer = await GameRenderer.create(appRoot, currentSettings.fov);
+  setLoaderProgress(50, 'LOADING PBR TEXTURES, GLB PROPS & FOLEY...');
   const assetLoader = new AssetLoader();
   const loadedAssets = await assetLoader.loadAll();
+  setLoaderProgress(85, 'MOUNTING ZONE GEOMETRY & HRTF AUDIO...');
   const qualityManager = new QualityManager(currentSettings.qualityTier);
 
   const booth = new BasementBooth(loadedAssets);
@@ -488,6 +499,8 @@ async function bootstrap(): Promise<void> {
       enterCorridor(checkpointHourToPhase(checkpointHour));
     },
   });
+  setLoaderProgress(100, 'TERMINAL READY.');
+  if (loaderEl) loaderEl.hidden = true;
 
   pauseMenu = new PauseMenu(appRoot, currentSettings, {
     onSettingsChange: handleSettingsChange,
@@ -683,6 +696,7 @@ async function bootstrap(): Promise<void> {
   let touchScopeActive = false;
   let touchCrouchActive = false;
   let touchInteractHeld = false;
+  let touchBreathHeld = false;
   let touchMoveX = 0;
   let touchMoveY = 0;
 
@@ -709,6 +723,8 @@ async function bootstrap(): Promise<void> {
   const touchFlashlightBtn = document.getElementById('qh-touch-flashlight');
   const touchScopeBtn = document.getElementById('qh-touch-scope');
   const touchCrouchBtn = document.getElementById('qh-touch-crouch');
+  const touchDecoyBtn = document.getElementById('qh-touch-decoy');
+  const touchBreathBtn = document.getElementById('qh-touch-breath');
   const touchPauseBtn = document.getElementById('qh-touch-pause');
 
   let moveTouchId: number | null = null;
@@ -830,6 +846,31 @@ async function bootstrap(): Promise<void> {
     touchCrouchBtn.dataset.active = String(touchCrouchActive);
   });
 
+  touchDecoyBtn?.addEventListener('click', () => {
+    if (
+      shiftStarted &&
+      !paused &&
+      !shiftManager.isFailed() &&
+      !caught &&
+      !catching &&
+      activeZone === 'corridor'
+    ) {
+      decoyChime.toss(gameRenderer.camera, corridor.emitters);
+    }
+  });
+
+  const releaseTouchBreath = (): void => {
+    touchBreathHeld = false;
+    if (touchBreathBtn) touchBreathBtn.dataset.active = 'false';
+  };
+  touchBreathBtn?.addEventListener('pointerdown', () => {
+    touchBreathHeld = true;
+    touchBreathBtn.dataset.active = 'true';
+  });
+  touchBreathBtn?.addEventListener('pointerup', releaseTouchBreath);
+  touchBreathBtn?.addEventListener('pointercancel', releaseTouchBreath);
+  touchBreathBtn?.addEventListener('pointerleave', releaseTouchBreath);
+
   touchPauseBtn?.addEventListener('click', () => {
     if (shiftStarted && !paused && !shiftManager.isFailed()) {
       setPaused(true);
@@ -888,6 +929,7 @@ async function bootstrap(): Promise<void> {
     let gpInteractHeld = false;
     let gpCrouchHeld = false;
     let gpScopeHeld = false;
+    let gpHoldBreathHeld = false;
 
     if (gp) {
       const startPressed = Boolean(gp.buttons[9]?.pressed);
@@ -928,6 +970,8 @@ async function bootstrap(): Promise<void> {
           decoyChime.toss(gameRenderer.camera, corridor.emitters);
         }
         prevGpRb = rbPressed;
+
+        gpHoldBreathHeld = Boolean(gp.buttons[10]?.pressed || gp.buttons[3]?.pressed);
       }
     } else {
       prevGpStart = false;
@@ -981,7 +1025,12 @@ async function bootstrap(): Promise<void> {
             ? dawnLobby.collision
             : corridor.collision;
 
-      player.update(dt, keys, collision, gameRenderer.camera, foley, {
+      const effectiveKeys =
+        (gpHoldBreathHeld || touchBreathHeld) && !keys.has('Space')
+          ? new Set(keys).add('Space')
+          : keys;
+
+      player.update(dt, effectiveKeys, collision, gameRenderer.camera, foley, {
         headBob: currentSettings.headBob,
         speedScale,
         keybinds: currentSettings.keybinds,
@@ -1259,4 +1308,18 @@ async function bootstrap(): Promise<void> {
 
 void bootstrap().catch((err: unknown) => {
   console.error('QUIET HOURS bootstrap failed:', err);
+  const loaderEl = document.getElementById('qh-loader');
+  if (loaderEl) loaderEl.hidden = true;
+  const fatalEl = document.getElementById('qh-fatal-error');
+  const detailEl = document.getElementById('qh-fatal-detail');
+  const reloadBtn = document.getElementById('qh-reload-btn');
+  if (detailEl) {
+    detailEl.textContent = err instanceof Error ? err.message : String(err);
+  }
+  if (reloadBtn) {
+    reloadBtn.addEventListener('click', () => window.location.reload());
+  }
+  if (fatalEl) {
+    fatalEl.hidden = false;
+  }
 });

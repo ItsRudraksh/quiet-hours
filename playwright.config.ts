@@ -1,5 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
+const isWindows = process.platform === "win32";
+const isCI = process.env.CI === "true";
+
 export default defineConfig({
   testDir: "./tests/e2e",
   timeout: 120_000,
@@ -11,15 +14,15 @@ export default defineConfig({
   reporter: "list",
   use: {
     baseURL: "http://localhost:4173",
-    channel: "msedge",
+    ...(!isCI && isWindows ? { channel: "msedge" as const } : {}),
     headless: true,
     viewport: { width: 1280, height: 720 },
     screenshot: "only-on-failure",
   },
   webServer: {
-    command: "npm.cmd run preview",
+    command: isWindows ? "npm.cmd run preview" : "npm run preview",
     url: "http://localhost:4173",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !isCI,
     timeout: 30_000,
   },
 });

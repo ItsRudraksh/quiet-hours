@@ -39,7 +39,11 @@ test('QUIET HOURS Milestone 2 Alpha 5-hour shift & meta-persistence', async ({ p
   });
   page.on('response', (res) => {
     const url = res.url();
-    if (url.includes('/assets/textures/') || url.includes('/assets/models/')) {
+    if (
+      url.includes('/assets/textures/') ||
+      url.includes('/assets/models/') ||
+      url.includes('/assets/audio/')
+    ) {
       const fileName = url.split('/').pop() ?? url;
       assetStatuses.set(fileName, res.status());
       if (res.status() >= 400) {
@@ -80,14 +84,22 @@ test('QUIET HOURS Milestone 2 Alpha 5-hour shift & meta-persistence', async ({ p
     return dbg?.activeZone() === 'corridor' && dbg?.shiftPhase() === 'hour_03';
   });
 
-  // Verify every texture & GLB in public/assets/ loaded with HTTP 200 and has a SHA256 entry in ASSETS.md
+  // Verify every texture, GLB & OGG audio file in public/assets/ loaded with HTTP 200 and has a SHA256 entry in ASSETS.md
   const texDir = path.resolve('public', 'assets', 'textures');
   const modelDir = path.resolve('public', 'assets', 'models');
+  const audioDir = path.resolve('public', 'assets', 'audio');
   const expectedAssets = [
     ...fs.readdirSync(texDir).filter((f) => f.endsWith('.webp')),
     ...fs.readdirSync(modelDir).filter((f) => f.endsWith('.glb')),
+    ...fs.readdirSync(audioDir).filter((f) => f.endsWith('.ogg')),
   ];
-  expect(expectedAssets.length).toBeGreaterThanOrEqual(12);
+  expect(expectedAssets.length).toBeGreaterThanOrEqual(20);
+
+  await expect
+    .poll(() => expectedAssets.every((fileName) => assetStatuses.get(fileName) === 200), {
+      timeout: 10_000,
+    })
+    .toBe(true);
 
   const assetsMd = fs.readFileSync(path.resolve('ASSETS.md'), 'utf8');
   for (const fileName of expectedAssets) {
